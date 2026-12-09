@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build e distribuição
+build/
+dist/
+*.spec
+
+# Credenciais e tokens (nunca versionar)
+configs/credentials.json
+configs/token.json
+configs/*.secret.json
+*.pem
+
+# Dados locais do aplicativo
+data/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini

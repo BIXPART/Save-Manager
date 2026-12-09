@@ -21,7 +21,6 @@ from core.errors import ConfigurationError, OperationError
 from core.path_safety import (
     PathSecurityError,
     ensure_within,
-    expand_path,
     is_within,
     resolve_member,
     resolve_path,
@@ -30,7 +29,6 @@ from core.path_safety import (
 from database.models import OSRules
 
 _CHUNK = 1024 * 1024
-_MARGIN = 64 * 1024 * 1024
 _MAX_ZIP_BYTES = 50 * 1024 * 1024 * 1024
 _MAX_ZIP_MEMBERS = 100_000
 _MAX_RATIO = 1000

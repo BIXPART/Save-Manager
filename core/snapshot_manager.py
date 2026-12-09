@@ -15,11 +15,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Iterable
 
 from core.errors import OperationError
 from core.file_manager import atomic_copy, ensure_free_space, sha256_file
-from core.path_safety import ensure_within, is_within
+from core.path_safety import ensure_within
 
 SNAPSHOT_SCHEMA_VERSION = 1
 _MARGIN = 16 * 1024 * 1024

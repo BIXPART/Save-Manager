@@ -18,11 +18,11 @@ import sys
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Mapping
 
 import keyring
+from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
@@ -34,6 +34,15 @@ from googleapiclient.http import (
     MediaIoBaseUpload,
 )
 from keyring.errors import KeyringError
+
+try:  # httplib2 acompanha o google-api-python-client
+    from httplib2 import HttpLib2Error
+except Exception:  # pragma: no cover - fallback defensivo
+    class HttpLib2Error(Exception):
+        """Fallback quando httplib2 não está disponível."""
+
+
+_NETWORK_ERRORS = (OSError, TransportError, HttpLib2Error)
 
 from core import app_paths
 from core.errors import (
@@ -390,8 +399,19 @@ def load_credentials(
                 credentials.refresh(Request())
                 store.save(credentials.to_json())
                 return credentials
-            except Exception:
-                store.delete()
+            except RefreshError as exc:
+                if "invalid_grant" in str(exc).lower():
+                    store.delete()
+                else:
+                    raise DriveError(
+                        "Não foi possível renovar a autorização do Google "
+                        "Drive. Verifique a conexão e tente novamente."
+                    ) from exc
+            except Exception as exc:
+                raise DriveError(
+                    "Falha de rede ao renovar a autorização do Google "
+                    "Drive. Verifique a conexão e tente novamente."
+                ) from exc
 
     if not interactive:
         raise NotAuthenticatedError(
@@ -506,7 +526,7 @@ class GoogleDriveClient(DriveClient):
                     time.sleep(min(2**attempt, 16))
                     continue
                 raise _http_error(exc) from exc
-            except OSError as exc:
+            except _NETWORK_ERRORS as exc:
                 if attempt < 5:
                     time.sleep(min(2**attempt, 16))
                     continue
@@ -692,7 +712,7 @@ class GoogleDriveClient(DriveClient):
                     time.sleep(min(2**attempt, 8))
                     continue
                 raise _http_error(exc) from exc
-            except OSError as exc:
+            except _NETWORK_ERRORS as exc:
                 if attempt < 3:
                     time.sleep(min(2**attempt, 8))
                     continue
@@ -712,6 +732,10 @@ class GoogleDriveClient(DriveClient):
                 _status, done = downloader.next_chunk()
         except HttpError as exc:
             raise _http_error(exc) from exc
+        except _NETWORK_ERRORS as exc:
+            raise DriveError(
+                "Falha de rede ao baixar dados do Google Drive."
+            ) from exc
         return buffer.getvalue()
 
     def delete_file(self, file_id: str) -> None:

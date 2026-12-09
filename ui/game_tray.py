@@ -22,6 +22,7 @@ class GameTray(QWidget):
 
     game_selected = Signal(str)
     add_game_requested = Signal()
+    import_game_requested = Signal()
     settings_requested = Signal(str)
 
     def __init__(self, icons_dir: str | Path, parent: QWidget | None = None) -> None:
@@ -67,6 +68,16 @@ class GameTray(QWidget):
             lambda: self.add_game_requested.emit()
         )
         layout.addWidget(self.add_button)
+
+        self.import_button = QToolButton(self)
+        self.import_button.setObjectName("ImportButton")
+        self.import_button.setText("↓")
+        self.import_button.setToolTip("Importar jogos do Google Drive")
+        self.import_button.setFixedSize(40, 40)
+        self.import_button.clicked.connect(
+            lambda: self.import_game_requested.emit()
+        )
+        layout.addWidget(self.import_button)
 
         self._update_visibility()
 
@@ -169,6 +180,7 @@ class GameTray(QWidget):
     def _update_visibility(self) -> None:
         self.menu_button.setChecked(self._expanded)
         self.add_button.setVisible(self._expanded)
+        self.import_button.setVisible(self._expanded)
         for game_id, button in self._buttons.items():
             button.setVisible(
                 self._expanded or game_id == self._selected_id

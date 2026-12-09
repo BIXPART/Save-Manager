@@ -92,6 +92,17 @@ QToolButton#AddButton:hover {{
     border-color: #6FA8FF;
     color: {TEXT};
 }}
+QToolButton#ImportButton {{
+    background: transparent;
+    border: 2px solid #4C7BC4;
+    border-radius: 10px;
+    color: {TEXT_MUTED};
+    font-size: 20px;
+}}
+QToolButton#ImportButton:hover {{
+    border-color: #6FA8FF;
+    color: {TEXT};
+}}
 
 QPushButton {{
     background-color: {ACCENT};
@@ -150,7 +161,8 @@ QPushButton#LoadButton:disabled {{
 
 QLineEdit,
 QListWidget,
-QTableWidget {{
+QTableWidget,
+QPlainTextEdit {{
     background-color: {SURFACE};
     border: 1px solid {BORDER};
     border-radius: 6px;
@@ -160,7 +172,8 @@ QTableWidget {{
 }}
 QLineEdit:focus,
 QListWidget:focus,
-QTableWidget:focus {{
+QTableWidget:focus,
+QPlainTextEdit:focus {{
     border-color: #6FA8FF;
 }}
 QTableWidget {{
@@ -222,6 +235,16 @@ QScrollArea {{
 }}
 QScrollArea > QWidget > QWidget {{
     background: transparent;
+}}
+
+QProgressBar {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 5px;
+}}
+QProgressBar::chunk {{
+    background-color: {ACCENT};
+    border-radius: 4px;
 }}
 
 QMenu {{

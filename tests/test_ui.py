@@ -9,12 +9,17 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
 
+from cloud.google_drive import DriveRepository
+from core.cloud_service import CloudService
 from core.game_manager import GameManager
 from database.database import Database
 from database.models import WINDOWS, OSRules, RestoreEntry
+from core.platform_utils import current_os_name
 from ui.game_settings import GameDialog
 from ui.icons import load_game_icon
 from ui.main_window import MainWindow
+from ui.services import ServiceBundle
+from tests.support import FakeDriveClient
 
 _APP: QApplication | None = None
 
@@ -35,6 +40,22 @@ class UITests(unittest.TestCase):
 
     def window(self) -> MainWindow:
         window = MainWindow(self.manager)
+        self.addCleanup(window.deleteLater)
+        return window
+
+    def window_with_drive(self, drive: FakeDriveClient) -> MainWindow:
+        cloud = CloudService(
+            self.manager,
+            DriveRepository(drive, temp_dir=self.base / "temp"),
+        )
+        services = ServiceBundle(
+            self.manager,
+            cloud_factory=lambda: cloud,
+            temp_root=self.base / "temp",
+            snapshots_root=self.base / "snapshots",
+            locks_dir=self.base / "locks",
+        )
+        window = MainWindow(self.manager, services=services)
         self.addCleanup(window.deleteLater)
         return window
 
@@ -142,15 +163,30 @@ class UITests(unittest.TestCase):
             len(self.manager.list_operations(game.id)), before
         )
 
-    def test_save_and_load_report_pending_operation(self) -> None:
-        self.manager.create_game("Jogo")
-        window = self.window()
+    def test_save_button_runs_real_save(self) -> None:
+        root = self.base / "jogo"
+        saves = root / "Saves"
+        saves.mkdir(parents=True)
+        (saves / "slot.sav").write_text("dados", encoding="utf-8")
+        self.manager.create_game(
+            "Jogo",
+            rules={
+                current_os_name(): OSRules(
+                    save_roots=(str(root),),
+                    include=("Saves/slot.sav",),
+                )
+            },
+        )
+        drive = FakeDriveClient()
+        window = self.window_with_drive(drive)
 
         with patch("ui.main_window.QMessageBox.information") as info:
             window.save_button.click()
-            window.load_button.click()
+            _APP.processEvents()
 
-        self.assertEqual(info.call_count, 2)
+        self.assertEqual(len(drive.backup_items()), 1)
+        self.assertTrue(info.called)
+        self.assertNotEqual(window.cloud_value.text(), "—")
 
     def test_fallback_icon_is_generated(self) -> None:
         game = self.manager.create_game("Jogo")

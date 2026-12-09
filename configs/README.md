@@ -4,7 +4,7 @@ Esta pasta guarda arquivos de configuração locais. Nenhuma credencial real dev
 
 ## Google Drive
 
-A integração com o Google Drive ainda não está implementada (Etapa 4). Quando estiver, o aplicativo usará:
+A integração usa OAuth 2.0 para aplicativo desktop (Desktop app) e o escopo `drive.file`, suficiente para criar e acessar apenas os arquivos do próprio Save Manager.
 
 ```text
 configs/credentials.json
@@ -22,4 +22,6 @@ Passos para obtê-lo:
 
 O escopo usado será apenas `drive.file`, suficiente para criar e acessar os arquivos do próprio Save Manager.
 
-`credentials.json` já está no `.gitignore` e nunca deve ser enviado ao repositório. Os tokens de acesso e refresh não ficam nesta pasta: serão guardados no Windows Credential Manager/DPAPI ou no keyring do Linux.
+Na primeira operação de SAVE ou LOAD, o navegador abre para o consentimento. Depois disso o aplicativo reutiliza o refresh token em silêncio; só é preciso autorizar de novo se o acesso for revogado, se a tela de consentimento estiver em modo de teste (o Google expira o token em cerca de 7 dias) ou se o token for apagado.
+
+`credentials.json` já está no `.gitignore` e nunca deve ser enviado ao repositório. Os tokens de acesso e refresh não ficam nesta pasta: são guardados no Windows Credential Manager/DPAPI ou no keyring do Linux. Se nenhum armazenamento seguro estiver disponível, o aplicativo avisa e usa um arquivo local com permissões restritas.

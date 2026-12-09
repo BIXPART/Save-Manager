@@ -52,23 +52,19 @@ class OSRules:
     purge: tuple[str, ...] = ()
     restore_map: tuple[RestoreEntry, ...] = ()
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "save_roots": list(self.save_roots),
+            "include": list(self.include),
+            "purge": list(self.purge),
+            "restore_map": [entry.to_dict() for entry in self.restore_map],
+        }
+
     def to_json(self) -> str:
-        return json.dumps(
-            {
-                "save_roots": list(self.save_roots),
-                "include": list(self.include),
-                "purge": list(self.purge),
-                "restore_map": [entry.to_dict() for entry in self.restore_map],
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-        )
+        return json.dumps(self.to_dict(), ensure_ascii=False, sort_keys=True)
 
     @classmethod
-    def from_json(cls, raw: str | None) -> "OSRules":
-        if not raw:
-            return cls()
-        data = json.loads(raw)
+    def from_dict(cls, data: Mapping[str, Any]) -> "OSRules":
         return cls(
             save_roots=tuple(str(value) for value in data.get("save_roots", ())),
             include=tuple(str(value) for value in data.get("include", ())),
@@ -78,6 +74,12 @@ class OSRules:
                 for entry in data.get("restore_map", ())
             ),
         )
+
+    @classmethod
+    def from_json(cls, raw: str | None) -> "OSRules":
+        if not raw:
+            return cls()
+        return cls.from_dict(json.loads(raw))
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,8 @@ class Game:
     icon_path: str | None
     created_at: str
     updated_at: str
+    drive_folder_id: str | None = None
+    drive_recovery_folder_id: str | None = None
     rules: Mapping[str, OSRules] = field(default_factory=dict)
 
     def rules_for(self, os_name: str) -> OSRules:

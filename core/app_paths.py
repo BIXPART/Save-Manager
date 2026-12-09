@@ -43,3 +43,11 @@ def icons_dir() -> Path:
 
 def temp_dir() -> Path:
     return app_data_dir() / "temp"
+
+
+def snapshots_dir() -> Path:
+    return app_data_dir() / "snapshots"
+
+
+def locks_dir() -> Path:
+    return app_data_dir() / "locks"

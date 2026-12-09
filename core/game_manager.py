@@ -18,8 +18,10 @@ from core.path_safety import (
 from database.database import Database
 from database.models import (
     OPERATION_CONFIG,
+    OPERATION_IMPORT,
     OPERATION_LOAD,
     OPERATION_SAVE,
+    STATUS_RUNNING,
     STATUS_SUCCESS,
     SUPPORTED_OS,
     Game,
@@ -117,6 +119,8 @@ class GameManager:
             icon_path=row["icon_path"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            drive_folder_id=row["drive_folder_id"],
+            drive_recovery_folder_id=row["drive_recovery_folder_id"],
             rules=rules,
         )
 
@@ -316,6 +320,195 @@ class GameManager:
                 ),
             )
         return int(cursor.lastrowid)
+
+    def start_operation(
+        self,
+        game_id: str,
+        kind: str,
+        *,
+        stage: str | None = None,
+        detail: str | None = None,
+    ) -> int:
+        """Registra o início de uma operação e devolve o identificador."""
+        return self.record_operation(
+            game_id,
+            kind,
+            STATUS_RUNNING,
+            stage=stage,
+            detail=detail,
+        )
+
+    def finish_operation(
+        self,
+        operation_id: int,
+        status: str,
+        *,
+        stage: str | None = None,
+        detail: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Conclui uma operação registrada, preservando o horário inicial."""
+        with self.db.transaction() as connection:
+            connection.execute(
+                "UPDATE operations SET status = ?, stage = COALESCE(?, stage), "
+                "detail = COALESCE(?, detail), error = ?, finished_at = ? "
+                "WHERE id = ?",
+                (status, stage, detail, error, _utc_now(), operation_id),
+            )
+
+    def replace_version_cache(self, game_id: str, versions: Any) -> None:
+        """Substitui o cache local pelo índice remoto informado."""
+        with self.db.transaction() as connection:
+            connection.execute(
+                "DELETE FROM version_cache WHERE game_id = ?", (game_id,)
+            )
+            for version in versions:
+                connection.execute(
+                    "INSERT INTO version_cache "
+                    "(game_id, version, filename, size, sha256, created_at, "
+                    "app_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        game_id,
+                        int(version.version),
+                        str(version.filename),
+                        int(version.size),
+                        str(version.sha256),
+                        str(version.created_at),
+                        str(version.app_version),
+                    ),
+                )
+
+    def get_drive_folders(self, game_id: str) -> tuple[str | None, str | None]:
+        row = self.db.connection.execute(
+            "SELECT drive_folder_id, drive_recovery_folder_id "
+            "FROM games WHERE id = ?",
+            (game_id,),
+        ).fetchone()
+        if row is None:
+            return None, None
+        return row["drive_folder_id"], row["drive_recovery_folder_id"]
+
+    def set_drive_folders(
+        self,
+        game_id: str,
+        folder_id: str | None,
+        recovery_id: str | None,
+    ) -> None:
+        with self.db.transaction() as connection:
+            connection.execute(
+                "UPDATE games SET drive_folder_id = ?, "
+                "drive_recovery_folder_id = ? WHERE id = ?",
+                (folder_id, recovery_id, game_id),
+            )
+
+    def record_snapshot(
+        self,
+        game_id: str,
+        operation_id: int | None,
+        path: str | Path,
+        sha256: str | None,
+    ) -> int:
+        with self.db.transaction() as connection:
+            cursor = connection.execute(
+                "INSERT INTO snapshots "
+                "(game_id, operation_id, path, sha256, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    game_id,
+                    operation_id,
+                    str(path),
+                    sha256,
+                    _utc_now(),
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def import_manifest(self, manifest: Any) -> tuple[Game, bool]:
+        """Importa um ``game.json`` do Drive, criando ou atualizando o jogo.
+
+        Devolve ``(jogo, criado)``. O UUID do manifesto é preservado.
+        """
+        game_id = str(manifest.game_id)
+        existing = self.get_game(game_id)
+        normalized = self._normalize_rules_map(dict(manifest.rules))
+        now = _utc_now()
+
+        icon_filename: str | None = None
+        icon_suffix: str | None = None
+        if manifest.icon is not None:
+            icon_suffix = Path(manifest.icon.filename).suffix.lower()
+            if icon_suffix not in _ICON_SUFFIXES:
+                raise ValueError("O ícone do manifesto deve ser PNG, SVG ou ICO.")
+            if len(manifest.icon.data) > 5 * 1024 * 1024:
+                raise ValueError("O ícone do manifesto excede 5 MB.")
+            icon_filename = f"{game_id}{icon_suffix}"
+            self._write_icon_bytes(icon_filename, manifest.icon.data)
+
+        old_icon = existing.icon_path if existing is not None else None
+        try:
+            with self.db.transaction() as connection:
+                if existing is None:
+                    connection.execute(
+                        "INSERT INTO games "
+                        "(id, name, icon_path, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (
+                            game_id,
+                            str(manifest.name),
+                            icon_filename,
+                            now,
+                            now,
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE games SET name = ?, icon_path = ?, "
+                        "updated_at = ? WHERE id = ?",
+                        (
+                            str(manifest.name),
+                            icon_filename or existing.icon_path,
+                            now,
+                            game_id,
+                        ),
+                    )
+                for os_name in SUPPORTED_OS:
+                    self._upsert_rules(
+                        connection,
+                        game_id,
+                        os_name,
+                        normalized.get(os_name, OSRules()),
+                    )
+                connection.execute(
+                    "INSERT INTO operations "
+                    "(game_id, kind, status, detail, started_at, finished_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        game_id,
+                        OPERATION_IMPORT,
+                        STATUS_SUCCESS,
+                        "Jogo importado do Google Drive",
+                        now,
+                        now,
+                    ),
+                )
+        except BaseException:
+            if icon_filename and (old_icon != icon_filename):
+                (self.icons_dir / icon_filename).unlink(missing_ok=True)
+            raise
+
+        if old_icon and old_icon != icon_filename:
+            (self.icons_dir / old_icon).unlink(missing_ok=True)
+
+        game = self.get_game(game_id)
+        assert game is not None
+        return game, existing is None
+
+    def _write_icon_bytes(self, filename: str, data: bytes) -> None:
+        self.icons_dir.mkdir(parents=True, exist_ok=True)
+        destination = self.icons_dir / filename
+        temporary = destination.with_name(destination.name + ".tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, destination)
 
     # -- auxiliares ----------------------------------------------------
 

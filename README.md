@@ -6,29 +6,32 @@ As regras de projeto, arquitetura e segurança estão em [AGENTS.md](AGENTS.md).
 
 ## Estado atual
 
-**Etapa 1 — Fundação concluída:**
+**Etapas 1 e 2 — Fundação e interface concluídas:**
 
-- Banco SQLite com migrações versionadas (`PRAGMA user_version`).
+- Banco SQLite com migrações versionadas (`PRAGMA user_version`), incluindo os IDs das pastas do Drive.
 - Modelo de regras por sistema operacional (`save_roots`, `include`, `purge`, `restore_map`).
 - Cadastro de jogos com UUID permanente e configurações isoladas.
 - Módulo de segurança de caminhos (variáveis de ambiente, contenção por componente, zip-slip e links simbólicos).
-- Testes automatizados sem dependência de rede.
+- Janela principal azul, bandeja superior, menu hambúrguer, cadastro e configurações individuais.
 
-**Etapa 2 — Interface concluída:**
+**Etapas 3, 4 e 5 — SAVE, LOAD, Google Drive e Recovery implementados:**
 
-- Janela principal azul com bandeja superior azul-escura.
-- Menu hambúrguer que recolhe a bandeja deixando só o jogo selecionado.
-- Seleção de jogos, destaque do selecionado e ícones apagados para os demais.
-- Cadastro e configurações individuais (nome, ícone e regras por Windows/Linux), com validação.
-- Datas de último backup na nuvem e último registro local.
-- SAVE e LOAD visíveis, mas ainda avisam que a operação não está implementada.
+- SAVE coleta os arquivos de `include`, copia para área temporária, compacta ZIP, calcula SHA-256 e envia para `SaveManager/<UUID>/Recovery/backup_NNNN.zip`.
+- Upload validado por tamanho, MD5 e SHA-256 antes de atualizar o `index.json`.
+- Retenção de dez versões, sem renumerar; a versão antiga só é removida depois da validação da nova.
+- `game.json` e `index.json` são a fonte da verdade no Drive; o SQLite mantém cache e histórico.
+- LOAD baixa e valida o ZIP, cria snapshot local com hash, executa `purge`, restaura com escrita segura e verifica todos os arquivos. Falhas após modificações disparam rollback verificado.
+- Autenticação OAuth 2.0 para aplicativo desktop com escopo `drive.file`. O primeiro consentimento abre o navegador; os próximos acessos usam o refresh token em silêncio.
+- Tokens ficam no keyring do sistema ou no DPAPI do Windows (arquivo protegido como último recurso) e nunca são gravados em logs.
+- Prévia do plano de LOAD com confirmação antes de qualquer alteração.
+- Importação de jogos a partir do `game.json` do Drive no botão de importar da bandeja.
 
-**Pendente:** manipulação local de arquivos (Etapa 3), Google Drive (Etapa 4), Recovery (Etapa 5), testes multiplataforma (Etapa 6) e distribuição (Etapa 7).
+**Pendente:** testes manuais em Linux e distribuição (Etapas 6 e 7).
 
 ## Requisitos
 
 - Python 3.11 ou superior (testado com 3.14).
-- PySide6 e bibliotecas do Google apenas para as etapas seguintes.
+- PySide6, bibliotecas do Google (Drive/OAuth) e `keyring` (instalados via `requirements.txt`).
 
 ```bash
 python -m venv .venv
@@ -58,7 +61,7 @@ Os scripts procuram uma versão compatível do Python, criam a pasta `.venv` na 
 python -m unittest discover -s tests -v
 ```
 
-Os testes atuais não usam rede, Google Drive nem interface gráfica.
+Os testes usam um Drive falso em memória e não dependem de rede, credenciais ou de uma conta real. Os testes de interface rodam em modo offscreen.
 
 ## Dados locais
 
@@ -69,11 +72,11 @@ Os testes atuais não usam rede, Google Drive nem interface gráfica.
 ## Estrutura
 
 ```text
-core/       regras de jogo, caminhos e (futuro) SAVE/LOAD
-cloud/      integração com o Google Drive (pendente)
+core/       regras de jogo, SAVE/LOAD, snapshots, trava e segurança de caminhos
+cloud/      autenticação e integração com o Google Drive (game.json, index.json, backups)
 database/   SQLite, modelos e migrações
 ui/         interface PySide6
-tests/      testes automatizados
+tests/      testes automatizados com Drive falso
 configs/    configurações locais; credenciais nunca são versionadas
 ```
 

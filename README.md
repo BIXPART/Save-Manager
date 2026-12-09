@@ -45,6 +45,13 @@ python main.py
 
 Na primeira execução o banco é criado em `%LOCALAPPDATA%\SaveManager` (Windows) ou `~/.local/share/SaveManager` (Linux). A variável `SAVE_MANAGER_DATA_DIR` sobrescreve esse diretório.
 
+## Iniciar com um clique
+
+- **Windows:** dê dois cliques em `iniciar.bat`.
+- **Linux:** execute `./iniciar.sh` (ou dê dois cliques, se o gerenciador de arquivos permitir executar o arquivo). Se aparecer “permissão negada”, rode `chmod +x iniciar.sh` uma vez.
+
+Os scripts procuram uma versão compatível do Python, criam a pasta `.venv` na primeira execução e instalam as dependências de `requirements.txt`. Se der erro, a janela do Windows permanece aberta para leitura da mensagem. No Linux, execute pelo terminal para ver o erro.
+
 ## Testes
 
 ```bash

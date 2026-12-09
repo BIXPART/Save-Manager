@@ -7,6 +7,8 @@ from database.database import Database
 from database.models import (
     LINUX,
     OPERATION_CONFIG,
+    OPERATION_SAVE,
+    STATUS_FAILED,
     STATUS_SUCCESS,
     SUPPORTED_OS,
     WINDOWS,
@@ -114,6 +116,57 @@ class GameManagerTests(unittest.TestCase):
         rows = self.manager.list_operations(game.id)
         self.assertEqual([row["id"] for row in rows], [operation_id])
         self.assertEqual(rows[0]["stage"], "upload")
+
+    def test_latest_cloud_backup(self) -> None:
+        game = self.manager.create_game("Jogo")
+        self.assertIsNone(self.manager.latest_cloud_backup(game.id))
+
+        with self.db.transaction() as connection:
+            connection.execute(
+                "INSERT INTO version_cache "
+                "(game_id, version, filename, size, sha256, "
+                "created_at, app_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    game.id,
+                    1,
+                    "backup_0001.zip",
+                    10,
+                    "abc",
+                    "2026-01-02T03:04:05+00:00",
+                    "0.1.0",
+                ),
+            )
+
+        self.assertEqual(
+            self.manager.latest_cloud_backup(game.id),
+            "2026-01-02T03:04:05+00:00",
+        )
+
+    def test_last_local_record_ignores_failures(self) -> None:
+        game = self.manager.create_game("Jogo")
+        self.assertIsNone(self.manager.last_local_record(game.id))
+
+        self.manager.record_operation(
+            game.id,
+            OPERATION_SAVE,
+            STATUS_FAILED,
+            started_at="2026-01-01T10:00:00+00:00",
+            finished_at="2026-01-01T10:01:00+00:00",
+        )
+        self.assertIsNone(self.manager.last_local_record(game.id))
+
+        self.manager.record_operation(
+            game.id,
+            OPERATION_SAVE,
+            STATUS_SUCCESS,
+            started_at="2026-01-02T10:00:00+00:00",
+            finished_at="2026-01-02T10:01:00+00:00",
+        )
+        self.assertEqual(
+            self.manager.last_local_record(game.id),
+            "2026-01-02T10:01:00+00:00",
+        )
 
     def test_create_with_icon_copies_file(self) -> None:
         source = self.base / "icon.png"

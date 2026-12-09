@@ -14,7 +14,16 @@ As regras de projeto, arquitetura e segurança estão em [AGENTS.md](AGENTS.md).
 - Módulo de segurança de caminhos (variáveis de ambiente, contenção por componente, zip-slip e links simbólicos).
 - Testes automatizados sem dependência de rede.
 
-**Pendente:** interface (Etapa 2), manipulação local de arquivos (Etapa 3), Google Drive (Etapa 4), Recovery (Etapa 5), testes multiplataforma (Etapa 6) e distribuição (Etapa 7).
+**Etapa 2 — Interface concluída:**
+
+- Janela principal azul com bandeja superior azul-escura.
+- Menu hambúrguer que recolhe a bandeja deixando só o jogo selecionado.
+- Seleção de jogos, destaque do selecionado e ícones apagados para os demais.
+- Cadastro e configurações individuais (nome, ícone e regras por Windows/Linux), com validação.
+- Datas de último backup na nuvem e último registro local.
+- SAVE e LOAD visíveis, mas ainda avisam que a operação não está implementada.
+
+**Pendente:** manipulação local de arquivos (Etapa 3), Google Drive (Etapa 4), Recovery (Etapa 5), testes multiplataforma (Etapa 6) e distribuição (Etapa 7).
 
 ## Requisitos
 
@@ -27,6 +36,14 @@ python -m venv .venv
 # Linux:   source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+## Executar
+
+```bash
+python main.py
+```
+
+Na primeira execução o banco é criado em `%LOCALAPPDATA%\SaveManager` (Windows) ou `~/.local/share/SaveManager` (Linux). A variável `SAVE_MANAGER_DATA_DIR` sobrescreve esse diretório.
 
 ## Testes
 
@@ -48,7 +65,7 @@ Os testes atuais não usam rede, Google Drive nem interface gráfica.
 core/       regras de jogo, caminhos e (futuro) SAVE/LOAD
 cloud/      integração com o Google Drive (pendente)
 database/   SQLite, modelos e migrações
-ui/         interface PySide6 (pendente)
+ui/         interface PySide6
 tests/      testes automatizados
 configs/    configurações locais; credenciais nunca são versionadas
 ```

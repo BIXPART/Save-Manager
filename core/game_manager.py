@@ -18,6 +18,8 @@ from core.path_safety import (
 from database.database import Database
 from database.models import (
     OPERATION_CONFIG,
+    OPERATION_LOAD,
+    OPERATION_SAVE,
     STATUS_SUCCESS,
     SUPPORTED_OS,
     Game,
@@ -143,6 +145,23 @@ class GameManager:
                 (game_id,),
             )
         )
+
+    def latest_cloud_backup(self, game_id: str) -> str | None:
+        row = self.db.connection.execute(
+            "SELECT MAX(created_at) AS latest FROM version_cache "
+            "WHERE game_id = ?",
+            (game_id,),
+        ).fetchone()
+        return row["latest"]
+
+    def last_local_record(self, game_id: str) -> str | None:
+        row = self.db.connection.execute(
+            "SELECT MAX(COALESCE(finished_at, started_at)) AS latest "
+            "FROM operations "
+            "WHERE game_id = ? AND kind IN (?, ?) AND status = ?",
+            (game_id, OPERATION_SAVE, OPERATION_LOAD, STATUS_SUCCESS),
+        ).fetchone()
+        return row["latest"]
 
     # -- escrita -------------------------------------------------------
 

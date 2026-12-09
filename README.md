@@ -79,6 +79,7 @@ configs/    configurações locais; credenciais nunca são versionadas
 
 ## Segurança
 
+- A credencial OAuth do Google Drive deve ficar em `configs/credentials.json` (instruções em `configs/README.md`).
 - Credenciais e tokens nunca entram no repositório (ver `.gitignore`).
 - Nenhuma operação destrutiva deve ocorrer fora dos `save_roots` configurados.
 - O Drive é a fonte da verdade das versões; o SQLite é cache e histórico local.

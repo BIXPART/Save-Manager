@@ -131,7 +131,7 @@ As regras de um jogo são definidas **por sistema operacional** e usam um modelo
 - **`save_roots`** — diretórios base autorizados. Toda regra abaixo é relativa a um destes diretórios. Nenhuma operação pode sair deles.
 - **`include`** — arquivos, pastas e padrões (ex.: `*.sav`) copiados para o ZIP durante o SAVE.
 - **`purge`** — arquivos e pastas removidos do disco antes da restauração durante o LOAD.
-- **`restore_map`** — associação entre cada membro do ZIP e seu destino local. O destino é sempre relativo a um `save_root`.
+- **`restore_map`** — associação entre cada membro do ZIP e seu destino local. O destino é um caminho absoluto (com variáveis de ambiente) que precisa estar contido em um `save_root`.
 
 Regras:
 

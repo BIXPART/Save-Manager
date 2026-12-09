@@ -1,0 +1,210 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.game_manager import GameManager
+from database.database import Database
+from database.models import (
+    LINUX,
+    OPERATION_CONFIG,
+    STATUS_SUCCESS,
+    SUPPORTED_OS,
+    WINDOWS,
+    OSRules,
+    RestoreEntry,
+)
+
+
+def _windows_rules() -> OSRules:
+    return OSRules(
+        save_roots=(r"%APPDATA%\Game",),
+        include=("Saves/*.sav",),
+        purge=("Saves/cache",),
+        restore_map=(
+            RestoreEntry(
+                "Saves/slot1.sav",
+                r"%APPDATA%\Game\Saves\slot1.sav",
+            ),
+        ),
+    )
+
+
+def _linux_rules() -> OSRules:
+    return OSRules(
+        save_roots=("~/.local/share/Game",),
+        include=("Saves/*.sav",),
+        restore_map=(
+            RestoreEntry(
+                "Saves/slot1.sav",
+                "~/.local/share/Game/Saves/slot1.sav",
+            ),
+        ),
+    )
+
+
+class GameManagerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.db = Database(self.base / "test.db")
+        self.addCleanup(self.db.close)
+        self.manager = GameManager(self.db, icons_dir=self.base / "icons")
+
+    def test_create_game_persists_uuid_and_default_rules(self) -> None:
+        game = self.manager.create_game("Meu Jogo")
+
+        self.assertTrue(game.id)
+        self.assertEqual(game.name, "Meu Jogo")
+        self.assertEqual(set(game.rules), set(SUPPORTED_OS))
+        self.assertEqual(game.rules_for(WINDOWS), OSRules())
+        self.assertEqual(game.rules_for(LINUX), OSRules())
+
+    def test_rules_roundtrip_and_isolation(self) -> None:
+        first = self.manager.create_game(
+            "Primeiro",
+            rules={WINDOWS: _windows_rules(), LINUX: _linux_rules()},
+        )
+        second = self.manager.create_game("Segundo")
+
+        loaded = self.manager.get_game(first.id)
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded.rules_for(WINDOWS), _windows_rules())
+        self.assertEqual(loaded.rules_for(LINUX), _linux_rules())
+        self.assertEqual(second.rules_for(WINDOWS), OSRules())
+
+    def test_rename_keeps_uuid_and_does_not_touch_other_games(self) -> None:
+        first = self.manager.create_game("Antigo")
+        second = self.manager.create_game("Outro")
+
+        updated = self.manager.update_game(
+            first.id,
+            name="Novo",
+            rules={WINDOWS: _windows_rules()},
+        )
+
+        self.assertEqual(updated.id, first.id)
+        self.assertEqual(updated.name, "Novo")
+        self.assertEqual(updated.rules_for(WINDOWS), _windows_rules())
+
+        untouched = self.manager.get_game(second.id)
+        assert untouched is not None
+        self.assertEqual(untouched.name, "Outro")
+        self.assertEqual(untouched.rules_for(WINDOWS), OSRules())
+
+    def test_config_change_is_recorded(self) -> None:
+        game = self.manager.create_game("Jogo")
+        self.manager.update_game(game.id, name="Renomeado")
+
+        operations = [
+            row
+            for row in self.manager.list_operations(game.id)
+            if row["kind"] == OPERATION_CONFIG
+        ]
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["status"], STATUS_SUCCESS)
+
+    def test_operation_history(self) -> None:
+        game = self.manager.create_game("Jogo")
+        operation_id = self.manager.record_operation(
+            game.id, "save", STATUS_SUCCESS, stage="upload"
+        )
+
+        rows = self.manager.list_operations(game.id)
+        self.assertEqual([row["id"] for row in rows], [operation_id])
+        self.assertEqual(rows[0]["stage"], "upload")
+
+    def test_create_with_icon_copies_file(self) -> None:
+        source = self.base / "icon.png"
+        source.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+        game = self.manager.create_game("Jogo", icon_source=source)
+        icon = self.manager.icon_file(game)
+        self.assertIsNotNone(icon)
+        assert icon is not None
+        self.assertTrue(icon.exists())
+        self.assertEqual(icon.read_bytes(), source.read_bytes())
+        self.assertTrue(icon.name.startswith(game.id))
+
+    def test_set_icon_replaces_previous(self) -> None:
+        game = self.manager.create_game("Jogo")
+        png = self.base / "a.png"
+        ico = self.base / "b.ico"
+        png.write_bytes(b"png")
+        ico.write_bytes(b"ico")
+
+        first = self.manager.set_icon(game.id, png)
+        second = self.manager.set_icon(game.id, ico)
+
+        self.assertNotEqual(first, second)
+        self.assertFalse((self.base / "icons" / first).exists())
+        self.assertTrue((self.base / "icons" / second).exists())
+
+    def test_rejects_invalid_icon_format(self) -> None:
+        source = self.base / "icon.txt"
+        source.write_text("não é ícone", encoding="utf-8")
+
+        with self.assertRaises(ValueError):
+            self.manager.create_game("Jogo", icon_source=source)
+
+    def test_rejects_empty_name(self) -> None:
+        with self.assertRaises(ValueError):
+            self.manager.create_game("   ")
+
+    def test_rejects_unsupported_os(self) -> None:
+        with self.assertRaises(ValueError):
+            self.manager.create_game(
+                "Jogo", rules={"macos": OSRules()}
+            )
+
+    def test_rejects_relative_save_root(self) -> None:
+        with self.assertRaises(ValueError):
+            self.manager.create_game(
+                "Jogo", rules={WINDOWS: OSRules(save_roots=("Game",))}
+            )
+
+    def test_rejects_unsafe_restore_member(self) -> None:
+        rules = OSRules(
+            save_roots=(r"%APPDATA%\Game",),
+            restore_map=(
+                RestoreEntry(
+                    "../fora.sav", r"%APPDATA%\Game\fora.sav"
+                ),
+            ),
+        )
+        with self.assertRaises(ValueError):
+            self.manager.create_game("Jogo", rules={WINDOWS: rules})
+
+    def test_rejects_relative_restore_target(self) -> None:
+        rules = OSRules(
+            save_roots=(r"%APPDATA%\Game",),
+            restore_map=(RestoreEntry("Saves/a.sav", "Saves/a.sav"),),
+        )
+        with self.assertRaises(ValueError):
+            self.manager.create_game("Jogo", rules={WINDOWS: rules})
+
+    def test_persists_across_instances(self) -> None:
+        game = self.manager.create_game("Jogo")
+        self.db.close()
+
+        reopened = Database(self.base / "test.db")
+        self.addCleanup(reopened.close)
+        manager = GameManager(reopened, icons_dir=self.base / "icons")
+
+        loaded = manager.get_game(game.id)
+        assert loaded is not None
+        self.assertEqual(loaded.name, "Jogo")
+
+    def test_update_requires_some_change(self) -> None:
+        game = self.manager.create_game("Jogo")
+        with self.assertRaises(ValueError):
+            self.manager.update_game(game.id)
+
+    def test_update_missing_game_raises(self) -> None:
+        with self.assertRaises(KeyError):
+            self.manager.update_game("inexistente", name="X")
+
+
+if __name__ == "__main__":
+    unittest.main()

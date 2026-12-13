@@ -121,11 +121,16 @@ def _automatic_root(member: str, parts: list[str], roots: tuple[Path, ...]) -> P
 
 def build_load_plan(game, version: VersionInfo) -> LoadPlan:
     """Calcula exatamente o que o LOAD fará, antes de qualquer modificação."""
-    rules = game.rules_for(current_os_name())
+    os_name = current_os_name()
+    rules = game.rules_for(os_name)
     if not rules.save_roots:
         raise ConfigurationError(
-            "Configure os diretórios base (save_roots) para este sistema "
-            "operacional antes de usar o LOAD."
+            "Configure os diretórios base (save_roots) na aba "
+            f"{'Windows' if os_name == 'windows' else 'Linux'} "
+            "das configurações deste jogo antes de usar o LOAD. "
+            "Backups feitos em outro sistema operacional são restaurados "
+            "normalmente: só é preciso informar onde ficam os saves "
+            "neste computador."
         )
     roots = tuple(resolve_path(root) for root in rules.save_roots)
 

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.path_safety import PathSecurityError, is_within, resolve_path
+from core.platform_utils import current_os_name
 from database.models import (
     LINUX,
     RETENTION_DEFAULT,
@@ -380,12 +381,15 @@ class GameForm(QWidget):
 
         self.tabs = QTabWidget(self)
         self._editors: dict[str, OSRulesEditor] = {}
-        for os_name in (WINDOWS, LINUX):
+        current_os = current_os_name()
+        other_os = WINDOWS if current_os == LINUX else LINUX
+        for os_name in (current_os, other_os):
             editor = OSRulesEditor(
                 rules_by_os.get(os_name, OSRules()), self.tabs
             )
             self.tabs.addTab(editor, _OS_LABELS[os_name])
             self._editors[os_name] = editor
+        self.tabs.setCurrentWidget(self._editors[current_os])
         layout.addWidget(self.tabs, 1)
 
         retention_box = QGroupBox("Backups mantidos", self)

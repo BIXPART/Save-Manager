@@ -298,6 +298,17 @@ class UITests(unittest.TestCase):
             legacy_dialog.form.rules()[WINDOWS].restore_map, legacy
         )
 
+    def test_dialog_opens_on_current_os_tab(self) -> None:
+        from core.platform_utils import current_os_name
+
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        current = current_os_name()
+        self.assertIs(
+            dialog.form.tabs.currentWidget(),
+            dialog.form._editors[current],
+        )
+
     def test_retention_slider_range_and_value(self) -> None:
         dialog = GameDialog(self.manager)
         self.addCleanup(dialog.deleteLater)

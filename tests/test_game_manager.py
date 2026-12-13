@@ -1,4 +1,5 @@
 import shutil
+import types
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +58,31 @@ class GameManagerTests(unittest.TestCase):
             icons_dir=self.base / "icons",
             backups_dir=self.base / "backups",
         )
+
+    def test_import_preserves_local_rules_for_os_absent_in_manifest(self) -> None:
+        game = self.manager.create_game(
+            "Cruzado",
+            rules={LINUX: _linux_rules(), WINDOWS: _windows_rules()},
+        )
+        remote_windows = OSRules(
+            save_roots=(r"C:\Users\Steam\Documents\My Games",),
+            include=("Saves",),
+            purge=("Saves",),
+        )
+        manifest = types.SimpleNamespace(
+            game_id=game.id,
+            name="Cruzado",
+            rules={WINDOWS: remote_windows},
+            retention_limit=12,
+            icon=None,
+        )
+        imported, created = self.manager.import_manifest(manifest)
+        self.assertFalse(created)
+        self.assertEqual(
+            imported.rules_for(LINUX), _linux_rules()
+        )
+        self.assertEqual(imported.rules_for(WINDOWS), remote_windows)
+        self.assertEqual(imported.retention_limit, 12)
 
     def test_create_game_persists_uuid_and_default_rules(self) -> None:
         game = self.manager.create_game("Meu Jogo")

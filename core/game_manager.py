@@ -641,6 +641,16 @@ class GameManager:
             int(getattr(manifest, "retention_limit", 10))
         )
         normalized = self._normalize_rules_map(dict(manifest.rules))
+        if existing is not None:
+            # Regras locais de um sistema operacional não são apagadas por
+            # um game.json que não traz regras para ele (ex.: backup feito
+            # no Windows importado num PC Linux, e vice-versa).
+            for os_name in SUPPORTED_OS:
+                incoming = normalized.get(os_name, OSRules())
+                if incoming == OSRules():
+                    local = existing.rules.get(os_name, OSRules())
+                    if local != OSRules():
+                        normalized[os_name] = local
         now = _utc_now()
 
         icon_filename: str | None = None

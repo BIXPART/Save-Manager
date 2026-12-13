@@ -28,14 +28,10 @@ class ServiceBundle:
         *,
         cloud_factory: Callable[[], CloudService] | None = None,
         temp_root: str | Path | None = None,
-        snapshots_root: str | Path | None = None,
         locks_dir: str | Path | None = None,
     ) -> None:
         self.manager = manager
         self.temp_root = Path(temp_root or app_paths.temp_dir())
-        self.snapshots_root = Path(
-            snapshots_root or app_paths.snapshots_dir()
-        )
         self.locks_dir = Path(locks_dir or app_paths.locks_dir())
         self.warnings: list[str] = []
         self._cloud_factory = cloud_factory or (
@@ -67,7 +63,6 @@ class ServiceBundle:
                 self.manager,
                 cloud,
                 temp_root=self.temp_root,
-                snapshots_root=self.snapshots_root,
                 locks_dir=self.locks_dir,
             )
             self._cloud = cloud

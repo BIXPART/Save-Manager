@@ -16,7 +16,7 @@ from typing import Iterator
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 # Deve acompanhar o maior número de migração existente.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 
 
 class DatabaseError(RuntimeError):

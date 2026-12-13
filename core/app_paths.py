@@ -1,7 +1,14 @@
-"""Diretórios de dados do aplicativo (Windows e Linux).
+"""Diretórios de dados e de backups locais do aplicativo.
 
-O padrão pode ser sobrescrito pela variável de ambiente
-``SAVE_MANAGER_DATA_DIR``, útil para testes e execução portátil.
+Os dados internos (banco, ícones, temporários e locks) ficam no diretório de
+dados do usuário. Os backups locais ficam na pasta do programa, ao lado do
+executável ou da raiz do repositório clonado, para que o usuário os encontre
+facilmente.
+
+Os caminhos podem ser sobrescritos para testes ou execução portátil:
+
+- ``SAVE_MANAGER_DATA_DIR``: banco, ícones, temporários e locks;
+- ``SAVE_MANAGER_BACKUPS_DIR``: pasta raiz dos backups locais.
 """
 
 from __future__ import annotations
@@ -12,6 +19,8 @@ from pathlib import Path
 
 APP_DIR_NAME = "SaveManager"
 DATA_DIR_ENV = "SAVE_MANAGER_DATA_DIR"
+BACKUPS_DIR_ENV = "SAVE_MANAGER_BACKUPS_DIR"
+BACKUPS_DIR_NAME = "backups"
 
 
 def app_data_dir() -> Path:
@@ -33,6 +42,25 @@ def app_data_dir() -> Path:
     return Path(base) / APP_DIR_NAME
 
 
+def program_dir() -> Path:
+    """Pasta do executável instalado ou da raiz do projeto em código-fonte."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def backups_dir() -> Path:
+    """Pasta raiz dos backups locais, dentro da pasta do programa.
+
+    Em instalações somente leitura, defina ``SAVE_MANAGER_BACKUPS_DIR`` para
+    uma pasta gravável. O aplicativo nunca move backups silenciosamente.
+    """
+    override = os.environ.get(BACKUPS_DIR_ENV)
+    if override:
+        return Path(override).expanduser()
+    return program_dir() / BACKUPS_DIR_NAME
+
+
 def database_path() -> Path:
     return app_data_dir() / "save_manager.db"
 
@@ -43,10 +71,6 @@ def icons_dir() -> Path:
 
 def temp_dir() -> Path:
     return app_data_dir() / "temp"
-
-
-def snapshots_dir() -> Path:
-    return app_data_dir() / "snapshots"
 
 
 def locks_dir() -> Path:

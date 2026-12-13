@@ -174,8 +174,8 @@ class LoadDialog(QDialog):
         layout.addWidget(title)
 
         warning = QLabel(
-            "Os caminhos abaixo serão modificados. Um snapshot local de "
-            "segurança é criado antes de qualquer alteração.",
+            "Os caminhos abaixo serão modificados. Se alguma etapa falhar, "
+            "a operação é interrompida e o estado anterior é recuperado.",
             page,
         )
         warning.setObjectName("Hint")

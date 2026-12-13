@@ -9,18 +9,21 @@ As regras de projeto, arquitetura e segurança estão em [AGENTS.md](AGENTS.md).
 **Etapas 1 e 2 — Fundação e interface concluídas:**
 
 - Banco SQLite com migrações versionadas (`PRAGMA user_version`), incluindo os IDs das pastas do Drive.
-- Modelo de regras por sistema operacional (`save_roots`, `include`, `purge`, `restore_map`).
+- Modelo de regras por sistema operacional (`save_roots`, `include`, `purge`). Cada arquivo do backup é restaurado automaticamente para o mesmo caminho relativo ao diretório base; mapas manuais de destinos de backups antigos continuam sendo respeitados apenas como reserva.
 - Cadastro de jogos com UUID permanente e configurações isoladas.
 - Módulo de segurança de caminhos (variáveis de ambiente, contenção por componente, zip-slip e links simbólicos).
 - Janela principal azul, bandeja superior, menu hambúrguer, cadastro e configurações individuais.
+- Editor de regras com seletores de pasta/arquivo e digitação manual. No cadastro, por padrão o `purge` usa a mesma lista do `include`; uma opção permite configurar uma lista de exclusão separada.
+- `purge` aceita os mesmos caminhos, pastas e padrões do `include` (por exemplo, `Saves/*.sav`).
 
 **Etapas 3, 4 e 5 — SAVE, LOAD, Google Drive e Recovery implementados:**
 
 - SAVE coleta os arquivos de `include`, copia para área temporária, compacta ZIP, calcula SHA-256 e envia para `SaveManager/<UUID>/Recovery/backup_NNNN.zip`.
+- Depois da validação no Drive, o SAVE também guarda uma cópia local do ZIP na pasta `backups/<nome do jogo> [UUID]/saves` e aplica a mesma retenção local configurada para o jogo.
 - Upload validado por tamanho, MD5 e SHA-256 antes de atualizar o `index.json`.
-- Retenção de dez versões, sem renumerar; a versão antiga só é removida depois da validação da nova.
+- Número de backups mantidos por jogo entre 5 e 20 (padrão 10), sem renumerar; a versão antiga só é removida depois da validação da nova.
 - `game.json` e `index.json` são a fonte da verdade no Drive; o SQLite mantém cache e histórico.
-- LOAD baixa e valida o ZIP, cria snapshot local com hash, executa `purge`, restaura com escrita segura e verifica todos os arquivos. Falhas após modificações disparam rollback verificado.
+- LOAD baixa e valida o ZIP, cria snapshot local com hash na pasta `backups/<nome do jogo> [UUID]/safety`, executa `purge`, restaura com escrita segura e verifica todos os arquivos. Falhas após modificações disparam rollback verificado.
 - Autenticação OAuth 2.0 para aplicativo desktop com escopo `drive.file`. O primeiro consentimento abre o navegador; os próximos acessos usam o refresh token em silêncio.
 - Tokens ficam no keyring do sistema ou no DPAPI do Windows (arquivo protegido como último recurso) e nunca são gravados em logs.
 - Prévia do plano de LOAD com confirmação antes de qualquer alteração.
@@ -68,6 +71,29 @@ Os testes usam um Drive falso em memória e não dependem de rede, credenciais o
 - Windows: `%LOCALAPPDATA%\SaveManager`
 - Linux: `$XDG_DATA_HOME/SaveManager` ou `~/.local/share/SaveManager`
 - Sobrescrita para testes: variável `SAVE_MANAGER_DATA_DIR`
+
+## Backups locais
+
+A pasta `backups/` fica ao lado do `main.py` na execução pelo código-fonte, ou ao lado do executável na distribuição. Cada jogo cadastrado ou importado ganha uma subpasta própria, por exemplo:
+
+```text
+backups/
+└── Hollow Knight Silksong [1a2b3c4d]/
+    ├── saves/
+    │   ├── backup_0001.zip
+    │   └── backup_0002.zip
+    └── safety/
+        └── 20261212T150000Z-aaaaaaaa/
+            ├── files/
+            └── snapshot.json
+```
+
+- `saves/` contém cópias locais dos backups já validados no Google Drive, com o mesmo limite de backups configurado para o jogo. O Drive continua sendo a fonte da verdade; se a cópia local falhar, o SAVE no Drive não é desfeito e o aplicativo avisa.
+- `safety/` contém os snapshots locais criados antes de cada LOAD para permitir rollback verificado.
+- O nome da pasta é definido no cadastro e inclui os oito primeiros caracteres do UUID para não colidir com outro jogo de mesmo nome. Renomear o jogo não move os backups existentes.
+- Jogos cadastrados antes desta versão recebem a pasta automaticamente na próxima abertura.
+- Em instalações somente leitura, defina `SAVE_MANAGER_BACKUPS_DIR` para uma pasta gravável. O aplicativo não move backups silenciosamente.
+- A pasta `backups/` está no `.gitignore` e nunca deve ser versionada.
 
 ## Estrutura
 

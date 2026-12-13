@@ -32,6 +32,13 @@ class DatabaseTests(unittest.TestCase):
             }.issubset(tables)
         )
         self.assertEqual(self.db.schema_version, SCHEMA_VERSION)
+        columns = {
+            row["name"]
+            for row in self.db.connection.execute(
+                "PRAGMA table_info(games)"
+            )
+        }
+        self.assertIn("local_backup_dir", columns)
 
     def test_migrate_is_idempotent(self) -> None:
         self.db.migrate()

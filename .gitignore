@@ -23,6 +23,7 @@ configs/*.secret.json
 # Dados locais do aplicativo
 data/
 logs/
+/backups/
 *.db
 *.sqlite
 *.sqlite3

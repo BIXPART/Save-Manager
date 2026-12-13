@@ -1,8 +1,10 @@
 """Leitura e escrita dos metadados portáteis do Google Drive.
 
 ``game.json`` guarda nome, ícone e regras por sistema operacional.
-``index.json`` guarda a lista de versões do Recovery. Os dois arquivos são a
-fonte da verdade remota; o SQLite apenas mantém cache e histórico local.
+``index.json`` guarda a lista de versões do Recovery, incluindo os membros
+do ZIP de cada versão para que o LOAD restaure cada arquivo no mesmo caminho
+relativo ao ``save_root`` sem um mapa manual de destinos. Os dois arquivos são
+a fonte da verdade remota; o SQLite apenas mantém cache e histórico local.
 """
 
 from __future__ import annotations
@@ -16,7 +18,15 @@ from datetime import UTC, datetime
 from typing import Any, Mapping
 
 from core.errors import ManifestError
-from database.models import SUPPORTED_OS, OSRules
+from core.path_safety import PathSecurityError, validate_relative_member
+from database.models import (
+    RETENTION_DEFAULT,
+    RETENTION_MAX,
+    RETENTION_MIN,
+    SUPPORTED_OS,
+    OSRules,
+    validate_retention_limit,
+)
 
 GAME_SCHEMA_VERSION = 1
 INDEX_SCHEMA_VERSION = 1
@@ -111,6 +121,7 @@ class GameManifest:
     rules: Mapping[str, OSRules]
     updated_at: str
     icon: IconPayload | None = None
+    retention_limit: int = RETENTION_DEFAULT
     schema_version: int = GAME_SCHEMA_VERSION
 
     def to_dict(self) -> dict[str, Any]:
@@ -119,6 +130,7 @@ class GameManifest:
             "id": self.game_id,
             "name": self.name,
             "updated_at": self.updated_at,
+            "retention_limit": self.retention_limit,
             "icon": self.icon.to_dict() if self.icon else None,
             "rules": {
                 os_name: rules.to_dict()
@@ -152,6 +164,15 @@ class GameManifest:
         if not rules:
             raise ManifestError("game.json não contém regras.")
 
+        retention_raw = data.get("retention_limit", RETENTION_DEFAULT)
+        try:
+            retention_limit = validate_retention_limit(int(retention_raw))
+        except (TypeError, ValueError) as exc:
+            raise ManifestError(
+                f"retention_limit deve ficar entre {RETENTION_MIN} e "
+                f"{RETENTION_MAX}: {retention_raw!r}."
+            ) from exc
+
         icon = data.get("icon")
         return cls(
             game_id=game_id,
@@ -159,6 +180,7 @@ class GameManifest:
             rules=rules,
             updated_at=updated_at,
             icon=IconPayload.from_dict(icon) if icon is not None else None,
+            retention_limit=retention_limit,
             schema_version=schema_version,
         )
 
@@ -180,9 +202,10 @@ class VersionInfo:
     created_at: str
     app_version: str
     file_id: str | None = None
+    members: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "version": self.version,
             "filename": self.filename,
             "size": self.size,
@@ -190,6 +213,9 @@ class VersionInfo:
             "created_at": self.created_at,
             "app_version": self.app_version,
         }
+        if self.members:
+            data["members"] = list(self.members)
+        return data
 
     @classmethod
     def from_dict(cls, raw: Any) -> "VersionInfo":
@@ -214,6 +240,22 @@ class VersionInfo:
         if size < 0:
             raise ManifestError("size não pode ser negativo.")
 
+        members_raw = data.get("members", ())
+        if not isinstance(members_raw, (list, tuple)):
+            raise ManifestError("members deve ser uma lista.")
+        if len(members_raw) > 10000:
+            raise ManifestError("members excede o limite de arquivos.")
+        members: list[str] = []
+        for item in members_raw:
+            if not isinstance(item, str):
+                raise ManifestError("members deve conter apenas textos.")
+            try:
+                members.append(validate_relative_member(item, "membro do ZIP"))
+            except PathSecurityError as exc:
+                raise ManifestError(str(exc)) from exc
+        if len(members) != len(set(members)):
+            raise ManifestError("members contém arquivos duplicados.")
+
         return cls(
             version=version,
             filename=filename,
@@ -221,6 +263,7 @@ class VersionInfo:
             sha256=_require_sha256(data.get("sha256"), "sha256"),
             created_at=_require_text(data.get("created_at"), "created_at"),
             app_version=str(data.get("app_version") or ""),
+            members=tuple(members),
         )
 
     @property

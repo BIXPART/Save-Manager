@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,7 +52,11 @@ class GameManagerTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.db = Database(self.base / "test.db")
         self.addCleanup(self.db.close)
-        self.manager = GameManager(self.db, icons_dir=self.base / "icons")
+        self.manager = GameManager(
+            self.db,
+            icons_dir=self.base / "icons",
+            backups_dir=self.base / "backups",
+        )
 
     def test_create_game_persists_uuid_and_default_rules(self) -> None:
         game = self.manager.create_game("Meu Jogo")
@@ -61,6 +66,74 @@ class GameManagerTests(unittest.TestCase):
         self.assertEqual(set(game.rules), set(SUPPORTED_OS))
         self.assertEqual(game.rules_for(WINDOWS), OSRules())
         self.assertEqual(game.rules_for(LINUX), OSRules())
+
+    def test_create_game_creates_local_backup_folder(self) -> None:
+        game = self.manager.create_game("Meu Jogo")
+
+        self.assertIsNotNone(game.local_backup_dir)
+        assert game.local_backup_dir is not None
+        folder = self.manager.backups_dir / game.local_backup_dir
+        self.assertTrue((folder / "saves").is_dir())
+        self.assertTrue((folder / "safety").is_dir())
+        self.assertIn("Meu Jogo", game.local_backup_dir)
+        self.assertIn(game.id[:8], game.local_backup_dir)
+
+    def test_two_games_with_same_name_get_distinct_folders(self) -> None:
+        first = self.manager.create_game("Jogo")
+        second = self.manager.create_game("Jogo")
+
+        self.assertNotEqual(
+            first.local_backup_dir, second.local_backup_dir
+        )
+        assert first.local_backup_dir is not None
+        assert second.local_backup_dir is not None
+        self.assertTrue(
+            (self.manager.backups_dir / first.local_backup_dir).is_dir()
+        )
+        self.assertTrue(
+            (self.manager.backups_dir / second.local_backup_dir).is_dir()
+        )
+
+    def test_rename_keeps_the_local_backup_folder(self) -> None:
+        game = self.manager.create_game("Antigo")
+        assert game.local_backup_dir is not None
+        folder = self.manager.backups_dir / game.local_backup_dir
+        (folder / "saves" / "backup_0001.zip").write_bytes(b"zip")
+
+        updated = self.manager.update_game(game.id, name="Novo")
+
+        self.assertEqual(updated.local_backup_dir, game.local_backup_dir)
+        self.assertTrue((folder / "saves" / "backup_0001.zip").is_file())
+
+    def test_legacy_game_without_folder_is_repaired(self) -> None:
+        game = self.manager.create_game("Legado")
+        assert game.local_backup_dir is not None
+        old_folder = self.manager.backups_dir / game.local_backup_dir
+        shutil.rmtree(old_folder)
+
+        with self.db.transaction() as connection:
+            connection.execute(
+                "UPDATE games SET local_backup_dir = NULL WHERE id = ?",
+                (game.id,),
+            )
+        legacy = self.manager.get_game(game.id)
+        assert legacy is not None
+        self.assertIsNone(legacy.local_backup_dir)
+
+        folder = self.manager.ensure_local_backup_dir(legacy)
+
+        self.assertTrue((folder / "saves").is_dir())
+        self.assertTrue((folder / "safety").is_dir())
+        refreshed = self.manager.get_game(game.id)
+        assert refreshed is not None
+        self.assertIsNotNone(refreshed.local_backup_dir)
+
+    def test_local_backup_folder_name_is_safe_for_windows(self) -> None:
+        game = self.manager.create_game('Jogo: "Teste" / 100%')
+
+        assert game.local_backup_dir is not None
+        for forbidden in '<>:"/\\|?*':
+            self.assertNotIn(forbidden, game.local_backup_dir)
 
     def test_rules_roundtrip_and_isolation(self) -> None:
         first = self.manager.create_game(
@@ -243,7 +316,11 @@ class GameManagerTests(unittest.TestCase):
 
         reopened = Database(self.base / "test.db")
         self.addCleanup(reopened.close)
-        manager = GameManager(reopened, icons_dir=self.base / "icons")
+        manager = GameManager(
+            reopened,
+            icons_dir=self.base / "icons",
+            backups_dir=self.base / "backups",
+        )
 
         loaded = manager.get_game(game.id)
         assert loaded is not None

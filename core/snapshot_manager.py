@@ -19,7 +19,7 @@ from typing import Iterable
 
 from core.errors import OperationError
 from core.file_manager import atomic_copy, ensure_free_space, sha256_file
-from core.path_safety import ensure_within
+from core.path_safety import ensure_within, is_within
 
 SNAPSHOT_SCHEMA_VERSION = 1
 _MARGIN = 16 * 1024 * 1024
@@ -136,6 +136,13 @@ def create_snapshot(
 
     total_size = sum(path.stat().st_size for path in selected_files)
     snapshots_root = Path(snapshots_root)
+    snapshots_real = Path(os.path.realpath(snapshots_root))
+    for root in root_paths:
+        if is_within(snapshots_real, root):
+            raise OperationError(
+                "O snapshot de segurança não pode ficar dentro de um "
+                f"save_root: {snapshots_root}"
+            )
     snapshots_root.mkdir(parents=True, exist_ok=True)
     ensure_free_space(
         snapshots_root, total_size + _MARGIN, "para o snapshot de segurança"
@@ -147,7 +154,7 @@ def create_snapshot(
         + "-"
         + uuid.uuid4().hex[:8]
     )
-    snapshot_path = snapshots_root / game_id / name
+    snapshot_path = snapshots_root / name
     files_dir = snapshot_path / "files"
     files_dir.mkdir(parents=True, exist_ok=False)
 

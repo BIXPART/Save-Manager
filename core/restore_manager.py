@@ -31,6 +31,7 @@ from core.path_safety import (
     PathSecurityError,
     ensure_within,
     expand_path,
+    is_within,
     resolve_path,
     validate_relative_member,
 )
@@ -90,6 +91,34 @@ class LoadResult:
     files_deleted: int
 
 
+
+def _automatic_root(member: str, parts: list[str], roots: tuple[Path, ...]) -> Path:
+    """Escolhe o save_root do membro quando há mais de um diretório base."""
+    if len(roots) == 1:
+        return roots[0]
+    existing = [root for root in roots if root.joinpath(*parts).exists()]
+    if len(existing) == 1:
+        return existing[0]
+    if len(existing) > 1:
+        raise ConfigurationError(
+            f"O arquivo {member!r} existe em mais de um diretório base; "
+            "não é possível decidir onde restaurar automaticamente. "
+            "Mantenha um único diretório base para este jogo."
+        )
+    parents = [
+        root
+        for root in roots
+        if len(parts) < 2 or root.joinpath(*parts[:-1]).is_dir()
+    ]
+    if len(parents) == 1:
+        return parents[0]
+    raise ConfigurationError(
+        f"Não foi possível decidir automaticamente onde restaurar "
+        f"{member!r} entre os diretórios base configurados. Mantenha um "
+        "único diretório base para este jogo ou faça um novo SAVE."
+    )
+
+
 def build_load_plan(game, version: VersionInfo) -> LoadPlan:
     """Calcula exatamente o que o LOAD fará, antes de qualquer modificação."""
     rules = game.rules_for(current_os_name())
@@ -98,25 +127,12 @@ def build_load_plan(game, version: VersionInfo) -> LoadPlan:
             "Configure os diretórios base (save_roots) para este sistema "
             "operacional antes de usar o LOAD."
         )
-    if not rules.restore_map:
-        raise ConfigurationError(
-            "Configure o restore_map antes de usar o LOAD. Sem destinos não "
-            "há arquivos a restaurar."
-        )
-
     roots = tuple(resolve_path(root) for root in rules.save_roots)
 
     restore_entries: list[tuple[str, Path]] = []
     targets: dict[str, Path] = {}
-    for entry in rules.restore_map:
-        member = validate_relative_member(entry.member, "membro do ZIP")
-        lexical = expand_path(entry.target)
-        if os.path.islink(lexical):
-            raise PathSecurityError(
-                f"O destino da restauração não pode ser um link simbólico: "
-                f"{lexical}"
-            )
-        target = resolve_path(entry.target)
+
+    def _add_target(member: str, target: Path) -> None:
         ensure_within(target, roots)
         key = os.path.normcase(os.path.realpath(target))
         if key in targets:
@@ -129,6 +145,39 @@ def build_load_plan(game, version: VersionInfo) -> LoadPlan:
             )
         targets[key] = target
         restore_entries.append((member, target))
+
+    if version.members:
+        # Restauração automática: cada membro do ZIP volta para o mesmo
+        # caminho relativo dentro do save_root correspondente.
+        for raw_member in version.members:
+            member = validate_relative_member(raw_member, "membro do ZIP")
+            parts = member.split("/")
+            root = _automatic_root(member, parts, roots)
+            lexical = root.joinpath(*parts)
+            if os.path.islink(lexical):
+                raise PathSecurityError(
+                    f"O destino da restauração não pode ser um link "
+                    f"simbólico: {lexical}"
+                )
+            _add_target(member, Path(os.path.realpath(lexical)))
+    elif rules.restore_map:
+        # Backups antigos, gravados antes da lista de membros no índice:
+        # mantém os destinos explícitos já configurados.
+        for entry in rules.restore_map:
+            member = validate_relative_member(entry.member, "membro do ZIP")
+            lexical = expand_path(entry.target)
+            if os.path.islink(lexical):
+                raise PathSecurityError(
+                    f"O destino da restauração não pode ser um link "
+                    f"simbólico: {lexical}"
+                )
+            _add_target(member, resolve_path(entry.target))
+    else:
+        raise ConfigurationError(
+            "Este backup não traz a lista de arquivos nem destinos de "
+            "restauração configurados. Faça um novo SAVE para que o LOAD "
+            "possa restaurar automaticamente."
+        )
 
     purge_roots, purge_files, purge_dirs = resolve_purge_paths(rules)
     if purge_roots:
@@ -167,15 +216,11 @@ class RestoreManager:
         cloud: CloudService,
         *,
         temp_root: str | Path | None = None,
-        snapshots_root: str | Path | None = None,
         locks_dir: str | Path | None = None,
     ) -> None:
         self.gm = game_manager
         self.cloud = cloud
         self.temp_root = Path(temp_root or app_paths.temp_dir())
-        self.snapshots_root = Path(
-            snapshots_root or app_paths.snapshots_dir()
-        )
         self.locks_dir = Path(locks_dir or app_paths.locks_dir())
 
     def load(
@@ -207,6 +252,28 @@ class RestoreManager:
                 step("Calculando o plano de LOAD")
                 plan = build_load_plan(game, version)
                 log.extend(plan.preview_lines())
+
+                step("Preparando a pasta local de backups")
+                try:
+                    local_dir = self.gm.ensure_local_backup_dir(game)
+                except OSError as exc:
+                    raise OperationError(
+                        "Não foi possível criar a pasta local de backups "
+                        f"para o snapshot de segurança: {exc}",
+                        stage="Preparando a pasta local de backups",
+                    ) from exc
+                local_real = Path(os.path.realpath(local_dir))
+                for root in plan.roots:
+                    if is_within(local_real, root):
+                        raise OperationError(
+                            "A pasta local de backups está dentro de um "
+                            "save_root. O snapshot de segurança precisa ficar "
+                            "fora dos diretórios do jogo. Escolha outra pasta "
+                            "para o programa ou defina "
+                            "SAVE_MANAGER_BACKUPS_DIR.",
+                            stage="Preparando a pasta local de backups",
+                        )
+                safety_root = local_dir / "safety"
 
                 self.temp_root.mkdir(parents=True, exist_ok=True)
                 temp_work = self.temp_root / (
@@ -241,7 +308,14 @@ class RestoreManager:
                 if missing:
                     raise OperationError(
                         "O backup não contém os arquivos exigidos pelo "
-                        f"restore_map: {', '.join(missing[:5])}"
+                        f"plano de LOAD: {', '.join(missing[:5])}"
+                    )
+                if version.members and set(validation.members) != set(
+                    version.members
+                ):
+                    raise OperationError(
+                        "Os arquivos do backup baixado não correspondem à "
+                        "lista registrada no índice do Google Drive."
                     )
 
                 step("ETAPA 2 — Criando o snapshot local de segurança")
@@ -257,7 +331,7 @@ class RestoreManager:
                     files=snapshot_files,
                     directories=plan.purge_dirs,
                     roots=plan.roots,
-                    snapshots_root=self.snapshots_root,
+                    snapshots_root=safety_root,
                     game_manager=self.gm,
                 )
 

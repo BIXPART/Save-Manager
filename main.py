@@ -33,6 +33,16 @@ def main() -> int:
         )
         return 1
 
+    try:
+        manager.ensure_all_local_backup_dirs()
+    except Exception as exc:  # a pasta local é importante, mas não impede abrir
+        QMessageBox.warning(
+            None,
+            "Save Manager",
+            "Não foi possível preparar as pastas locais de backups:\n"
+            f"{exc}",
+        )
+
     window = MainWindow(manager)
     window.show()
 

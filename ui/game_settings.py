@@ -45,6 +45,9 @@ class GameDialog(QDialog):
             name=game.name if game is not None else "",
             icon_path=icon_path,
             parent=self,
+            retention_limit=(
+                game.retention_limit if game is not None else 10
+            ),
         )
         layout.addWidget(self.form, 1)
 
@@ -72,7 +75,10 @@ class GameDialog(QDialog):
 
             if self.game is None:
                 game = self.manager.create_game(
-                    self.form.game_name(), rules, icon
+                    self.form.game_name(),
+                    rules,
+                    icon,
+                    retention_limit=self.form.retention_limit(),
                 )
             else:
                 if self._is_unchanged(rules, icon):
@@ -83,6 +89,7 @@ class GameDialog(QDialog):
                     name=self.form.game_name(),
                     rules=rules,
                     icon_source=icon,
+                    retention_limit=self.form.retention_limit(),
                 )
         except Exception as exc:  # limite da interface
             QMessageBox.critical(
@@ -101,4 +108,5 @@ class GameDialog(QDialog):
         return (
             self.form.game_name() == self.game.name
             and rules == dict(self.game.rules)
+            and self.form.retention_limit() == self.game.retention_limit
         )

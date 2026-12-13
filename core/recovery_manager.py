@@ -1,4 +1,4 @@
-"""Política de retenção do Recovery: no máximo dez versões por jogo."""
+"""Política de retenção do Recovery: mantém as últimas versões do jogo."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Iterable
 
 from core.cloud_service import CloudService
 from cloud.manifest import VersionInfo
-from database.models import Game
+from database.models import RETENTION_DEFAULT, Game, validate_retention_limit
 
 RETENTION_LIMIT = 10
 
@@ -33,13 +33,21 @@ class RecoveryManager:
         self,
         game: Game,
         versions: Iterable[VersionInfo],
+        limit: int | None = None,
     ) -> RetentionResult:
+        if limit is None:
+            try:
+                limit = validate_retention_limit(
+                    int(getattr(game, "retention_limit", RETENTION_DEFAULT))
+                )
+            except (TypeError, ValueError):
+                limit = self.limit
         ordered = sorted(versions, key=lambda item: item.sort_key)
-        if len(ordered) <= self.limit:
+        if len(ordered) <= limit:
             return RetentionResult(tuple(ordered), ())
 
-        excess = ordered[: len(ordered) - self.limit]
-        kept = ordered[len(ordered) - self.limit :]
+        excess = ordered[: len(ordered) - limit]
+        kept = ordered[len(ordered) - limit :]
         warnings: list[str] = []
 
         for version in excess:

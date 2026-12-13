@@ -28,6 +28,11 @@ QWidget {{
 QLabel {{
     background: transparent;
 }}
+QCheckBox {{
+    background: transparent;
+    color: {TEXT};
+    spacing: 8px;
+}}
 QLabel#GameName {{
     font-size: 26px;
     font-weight: 700;

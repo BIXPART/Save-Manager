@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -21,7 +22,9 @@ from core.file_manager import (
     ensure_free_space,
     validate_zip,
 )
+from core.local_backup_manager import store_local_backup
 from core.operation_lock import OperationLock
+from core.path_safety import is_within, resolve_path
 from core.platform_utils import current_os_name
 from core.recovery_manager import RecoveryManager
 from database.models import OPERATION_SAVE, STATUS_FAILED, STATUS_SUCCESS
@@ -88,11 +91,37 @@ class BackupManager:
             temp_work: Path | None = None
             uploaded_id: str | None = None
             index_updated = False
+            local_dir: Path | None = None
+            local_error: str | None = None
             try:
                 operation_id = self.gm.start_operation(
                     game.id, OPERATION_SAVE, stage=stage
                 )
                 step("Verificando configuração e diretórios base")
+                step("Preparando a pasta local de backups")
+                try:
+                    local_dir = self.gm.ensure_local_backup_dir(game)
+                    local_real = Path(os.path.realpath(local_dir))
+                    for root in rules.save_roots:
+                        try:
+                            root_real = resolve_path(root)
+                        except Exception:
+                            continue
+                        if is_within(local_real, root_real):
+                            raise OperationError(
+                                "A pasta local de backups está dentro de um "
+                                "save_root. Isso poderia incluir os próprios "
+                                "backups no ZIP. Escolha outra pasta para o "
+                                "programa ou defina "
+                                "SAVE_MANAGER_BACKUPS_DIR.",
+                                stage="Preparando a pasta local de backups",
+                            )
+                except OperationError:
+                    raise
+                except Exception as exc:
+                    local_dir = None
+                    local_error = str(exc) or type(exc).__name__
+
                 step("Coletando arquivos de save")
                 files = collect_files(rules)
                 total_size = sum(item.size for item in files)
@@ -171,6 +200,7 @@ class BackupManager:
                     sha256=zip_result.sha256,
                     created_at=created_at,
                     app_version=self.cloud.app_version,
+                    members=tuple(zip_result.members),
                 )
                 updated_versions = sorted(
                     [*versions, new_version], key=lambda item: item.sort_key
@@ -182,10 +212,37 @@ class BackupManager:
                 )
                 index_updated = True
 
-                step("Aplicando retenção de dez versões")
+                warnings: list[str] = []
+                if local_error:
+                    warnings.append(
+                        "O backup foi validado no Google Drive, mas a pasta "
+                        f"local de backups não foi preparada: {local_error}"
+                    )
+                elif local_dir is not None:
+                    step("Copiando o backup validado para a pasta local")
+                    try:
+                        local_result = store_local_backup(
+                            local_dir / "saves",
+                            zip_result.path,
+                            new_version,
+                            zip_result.sha256,
+                            retention_limit=getattr(
+                                game, "retention_limit", 10
+                            ),
+                        )
+                        warnings.extend(local_result.warnings)
+                    except Exception as exc:
+                        warnings.append(
+                            "O backup foi validado no Google Drive, mas não "
+                            "foi possível copiá-lo para a pasta local: "
+                            f"{exc}"
+                        )
+
+                step("Aplicando a retenção de backups do jogo")
                 retention = self.recovery.apply_retention(
                     game, updated_versions
                 )
+                warnings.extend(retention.warnings)
                 self.gm.replace_version_cache(game.id, retention.versions)
 
                 step("SAVE concluído")
@@ -202,7 +259,7 @@ class BackupManager:
                 return SaveResult(
                     version=new_version,
                     versions=retention.versions,
-                    warnings=retention.warnings,
+                    warnings=tuple(warnings),
                 )
 
             except Exception as exc:

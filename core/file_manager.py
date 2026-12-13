@@ -22,7 +22,6 @@ from core.path_safety import (
     PathSecurityError,
     ensure_within,
     is_within,
-    resolve_member,
     resolve_path,
     validate_relative_member,
 )
@@ -504,13 +503,60 @@ def atomic_copy(source: str | Path, destination: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _collect_purge_path(
+    path: Path,
+    root: Path,
+    files: set[Path],
+    directories: set[Path],
+) -> None:
+    """Adiciona um caminho existente ao plano de purge, sem seguir links."""
+    if os.path.islink(path):
+        raise PathSecurityError(
+            f"O purge não pode remover links simbólicos: {path}"
+        )
+
+    resolved = Path(os.path.realpath(path))
+    if not is_within(resolved, root):
+        raise PathSecurityError(
+            f"O purge encontrou um caminho fora do diretório autorizado: "
+            f"{path}"
+        )
+
+    if resolved.is_dir():
+        for current, dirnames, filenames in os.walk(
+            resolved, followlinks=False
+        ):
+            current_path = Path(current)
+            safe: list[str] = []
+            for name in dirnames:
+                candidate = current_path / name
+                if candidate.is_symlink():
+                    raise PathSecurityError(
+                        f"O purge encontrou um link simbólico: {candidate}"
+                    )
+                safe.append(name)
+            dirnames[:] = safe
+            directories.add(current_path)
+            for name in filenames:
+                candidate = current_path / name
+                if candidate.is_symlink():
+                    raise PathSecurityError(
+                        f"O purge encontrou um link simbólico: {candidate}"
+                    )
+                if candidate.is_file():
+                    files.add(candidate)
+    elif resolved.is_file():
+        files.add(resolved)
+
+
 def resolve_purge_paths(
     rules: OSRules, env: Mapping[str, str] | None = None
 ) -> tuple[list[Path], list[Path], list[Path]]:
     """Resolve ``purge`` e devolve (roots, arquivos, diretórios).
 
-    Diretórios vêm ordenados do mais profundo para o mais raso. Qualquer link
-    simbólico encontrado é rejeitado para impedir exclusões inesperadas.
+    Aceita os mesmos caminhos, pastas e padrões do ``include``. Diretórios vêm
+    ordenados do mais profundo para o mais raso. Qualquer link simbólico
+    encontrado é rejeitado para impedir exclusões inesperadas.
     """
     roots = [resolve_path(root, env) for root in rules.save_roots]
     files: set[Path] = set()
@@ -519,41 +565,19 @@ def resolve_purge_paths(
     for purge in rules.purge:
         clean = validate_relative_member(purge, "purge")
         for root in roots:
+            if _has_wildcard(clean):
+                for match in root.glob(clean):
+                    # ``**`` também devolve o próprio root; nunca apague o
+                    # diretório base inteiro, apenas seu conteúdo.
+                    if match == root:
+                        continue
+                    _collect_purge_path(match, root, files, directories)
+                continue
+
             lexical = root.joinpath(*clean.split("/"))
             if not lexical.exists():
                 continue
-            if os.path.islink(lexical):
-                raise PathSecurityError(
-                    f"O purge não pode remover links simbólicos: {lexical}"
-                )
-            resolved = resolve_member(clean, root)
-            if resolved.is_dir():
-                for current, dirnames, filenames in os.walk(
-                    resolved, followlinks=False
-                ):
-                    current_path = Path(current)
-                    safe: list[str] = []
-                    for name in dirnames:
-                        candidate = current_path / name
-                        if candidate.is_symlink():
-                            raise PathSecurityError(
-                                f"O purge encontrou um link simbólico: "
-                                f"{candidate}"
-                            )
-                        safe.append(name)
-                    dirnames[:] = safe
-                    directories.add(current_path)
-                    for name in filenames:
-                        candidate = current_path / name
-                        if candidate.is_symlink():
-                            raise PathSecurityError(
-                                f"O purge encontrou um link simbólico: "
-                                f"{candidate}"
-                            )
-                        if candidate.is_file():
-                            files.add(candidate)
-            elif resolved.is_file():
-                files.add(resolved)
+            _collect_purge_path(lexical, root, files, directories)
 
     ordered_dirs = sorted(
         directories, key=lambda path: len(path.parts), reverse=True

@@ -68,6 +68,7 @@ class CloudService:
             },
             updated_at=game.updated_at,
             icon=icon,
+            retention_limit=getattr(game, "retention_limit", 10),
         )
 
     def sync_manifest(self, game: Game, *, force: bool = False) -> None:

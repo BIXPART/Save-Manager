@@ -131,20 +131,20 @@ As regras de um jogo são definidas **por sistema operacional** e usam um modelo
 - **`save_roots`** — diretórios base autorizados. Toda regra abaixo é relativa a um destes diretórios. Nenhuma operação pode sair deles.
 - **`include`** — arquivos, pastas e padrões (ex.: `*.sav`) copiados para o ZIP durante o SAVE.
 - **`purge`** — arquivos e pastas removidos do disco antes da restauração durante o LOAD.
-- **`restore_map`** — associação entre cada membro do ZIP e seu destino local. O destino é um caminho absoluto (com variáveis de ambiente) que precisa estar contido em um `save_root`.
+- **Restauração automática** — cada membro do ZIP é restaurado para o mesmo caminho relativo ao `save_root` correspondente. A lista de membros de cada versão é gravada no `index.json`. O campo legado `restore_map` permanece apenas como reserva para backups antigos sem essa lista.
 
 Regras:
 
-- "Substituir" não é uma lista independente: substituir significa que o destino do `restore_map` já existe e será sobrescrito.
-- A interseção entre `purge` e `restore_map` é permitida e equivale a "apagar e depois restaurar".
-- Arquivos existentes no destino que não estão no `restore_map` nem no `purge` não são alterados.
+- "Substituir" não é uma lista independente: substituir significa que o destino automático já existe e será sobrescrito.
+- A interseção entre `purge` e os arquivos restaurados é permitida e equivale a "apagar e depois restaurar".
+- Arquivos existentes no destino que não estão no backup nem no `purge` não são alterados.
 - O plano completo de LOAD é calculado antes de qualquer modificação e é exatamente o que a prévia da seção 8.1 exibe.
 
 ### 4.2. Dados do cadastro
 
 - Nome do jogo.
 - Ícone (PNG, SVG ou ICO; cópia própria guardada na pasta de dados do aplicativo, nunca apenas um caminho externo).
-- Regras por sistema operacional (`save_roots`, `include`, `purge`, `restore_map`).
+- Regras por sistema operacional (`save_roots`, `include`, `purge`) e número de backups mantidos (5 a 20, padrão 10).
 
 O cadastro é armazenado no SQLite (seção 10) e espelhado no Drive em `game.json` (seção 6.1), para permitir restauração em outro computador.
 
@@ -162,8 +162,8 @@ O usuário deverá conseguir modificar:
 4. Caminhos base do Linux (`save_roots`).
 5. Arquivos e pastas incluídos no SAVE (`include`).
 6. Arquivos e pastas excluídos durante LOAD (`purge`).
-7. Arquivos e pastas substituídos durante LOAD (derivados do `restore_map`).
-8. Destinos dos arquivos restaurados (`restore_map`).
+7. Arquivos e pastas substituídos durante LOAD (destinos automáticos, iguais aos caminhos relativos do backup).
+8. Número de backups mantidos (`retention_limit`, entre 5 e 20).
 
 As configurações deverão ser armazenadas no SQLite e espelhadas no `game.json` do Drive.
 
@@ -232,7 +232,7 @@ Fluxo obrigatório:
 7. Verificar se o upload foi concluído: tamanho e `md5Checksum` retornados pelo Drive devem corresponder ao arquivo local.
 8. Validar a integridade do arquivo enviado conforme a seção 6.1.
 9. Registrar a nova versão no `index.json` do Drive e no histórico local.
-10. Aplicar a política de retenção de dez versões.
+10. Aplicar a política de retenção configurada para o jogo (5 a 20 versões).
 
 Regras adicionais:
 
@@ -253,7 +253,7 @@ Se o upload falhar:
 - Preservar informações suficientes para diagnóstico.
 - Remover o ZIP parcial do Drive quando identificável; se não for possível, registrar o arquivo órfão no log.
 
-Se o limite de dez versões for ultrapassado, remover somente a versão mais antiga, depois da validação do novo backup.
+Se o limite configurado for ultrapassado, remover somente a versão mais antiga, depois da validação do novo backup.
 
 ---
 
@@ -298,7 +298,7 @@ Apagar somente os caminhos do `purge`, depois de validar que cada caminho resolv
 
 **ETAPA 4 — RESTAURAÇÃO**
 
-Copiar os arquivos baixados para os destinos do `restore_map`, usando escrita segura (arquivo temporário + renomeação) quando possível.
+Copiar os arquivos baixados para os destinos automáticos (mesmo caminho relativo ao `save_root`), usando escrita segura (arquivo temporário + renomeação) quando possível.
 
 **ETAPA 5 — FINALIZAÇÃO**
 
@@ -346,23 +346,23 @@ Regras de caminho:
 
 Cada jogo terá seu próprio histórico de versões.
 
-O limite será de dez backups por jogo.
+O limite será configurável por jogo, entre 5 e 20 backups (padrão 10).
 
 Funcionamento:
 
 - Cada SAVE cria uma nova versão.
 - As versões anteriores permanecem disponíveis.
 - O nome segue `backup_NNNN.zip`, com numeração monotônica por jogo. Versões removidas pela retenção não são renumeradas.
-- Ao ultrapassar dez versões, remover a mais antiga.
+- Ao ultrapassar o limite configurado, remover a mais antiga.
 - A remoção só poderá acontecer depois da validação da nova versão e da atualização do `index.json`.
 - Se a remoção da versão mais antiga falhar, manter o excesso temporariamente, registrar o erro e informar o usuário; nunca remover a versão recém-criada.
 - A ordenação das versões usa `created_at` do `index.json`; em empate, o número da versão.
 
-O usuário poderá selecionar qualquer uma das dez versões disponíveis para executar LOAD.
+O usuário poderá selecionar qualquer uma das versões disponíveis para executar LOAD.
 
 O Recovery não deverá misturar backups de jogos diferentes.
 
-Os snapshots locais de segurança (seção 8.2) não fazem parte do Recovery e não contam para o limite de dez.
+Os snapshots locais de segurança (seção 8.2) não fazem parte do Recovery e não contam para o limite configurado.
 
 ---
 
@@ -373,7 +373,7 @@ Utilizar SQLite para armazenar:
 - Cadastro dos jogos.
 - UUID dos jogos.
 - Nomes e ícones.
-- Regras por sistema operacional (`save_roots`, `include`, `purge`, `restore_map`).
+- Regras por sistema operacional (`save_roots`, `include`, `purge`) e número de backups mantidos (5 a 20, padrão 10).
 - Identificadores das pastas no Google Drive.
 - Cache do índice de versões (`version`, nome do arquivo, tamanho, SHA-256, `created_at`).
 - Histórico de operações locais (etapa, resultado, erro).
@@ -507,7 +507,7 @@ Uma etapa só é considerada concluída quando seus critérios de aceite e teste
 
 ### Etapa 5 — Recovery
 - Histórico.
-- Limite de dez versões.
+- Limite configurável de versões (5 a 20).
 - Exclusão segura das versões antigas.
 - Consistência entre `index.json` e a pasta Recovery.
 
@@ -558,7 +558,7 @@ Estas decisões não devem ser reabertas sem justificativa explícita:
 1. O Drive é a fonte da verdade das versões e da configuração portátil; o SQLite é cache e histórico local.
 2. Hash e metadados das versões vivem no Drive (`index.json` + `appProperties`).
 3. A configuração portátil do jogo vive em `game.json`, permitindo restauração em outro computador.
-4. O modelo de regras é único por sistema operacional: `save_roots`, `include`, `purge`, `restore_map`.
+4. O modelo de regras é único por sistema operacional: `save_roots`, `include`, `purge`; a restauração é automática para o mesmo caminho relativo.
 5. Caminhos usam variáveis de ambiente, são normalizados para caminho real e validados por componente.
 6. O escopo OAuth é o mínimo necessário (`drive.file`) e credenciais ficam fora do repositório.
 7. A numeração das versões é monotônica (`backup_NNNN.zip`) e não é renumerada pela retenção.

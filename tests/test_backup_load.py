@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ from core.errors import (
     ManifestError,
     OperationError,
 )
-from core.file_manager import validate_zip
+from core.file_manager import resolve_purge_paths, validate_zip
 from core.game_manager import GameManager
 from core.platform_utils import current_os_name
 from core.restore_manager import RestoreManager, build_load_plan
@@ -45,7 +46,11 @@ class _Base(unittest.TestCase):
 
         self.db = Database(self.base / "db.sqlite")
         self.addCleanup(self.db.close)
-        self.gm = GameManager(self.db, icons_dir=self.base / "icons")
+        self.gm = GameManager(
+            self.db,
+            icons_dir=self.base / "icons",
+            backups_dir=self.base / "backups",
+        )
         self.drive = FakeDriveClient()
         self.repository = DriveRepository(
             self.drive, temp_dir=self.base / "temp"
@@ -73,7 +78,6 @@ class _Base(unittest.TestCase):
             self.gm,
             self.cloud,
             temp_root=self.base / "temp",
-            snapshots_root=self.base / "snapshots",
             locks_dir=self.base / "locks",
         )
 
@@ -99,6 +103,14 @@ class SaveTests(_Base):
         versions = self.versions()
         self.assertEqual([v.version for v in versions], [1])
         self.assertEqual(versions[0].sha256, result.version.sha256)
+
+        local = self.gm.local_saves_dir(self.game) / "backup_0001.zip"
+        self.assertTrue(local.is_file())
+        self.assertEqual(local.stat().st_size, result.version.size)
+        self.assertEqual(
+            hashlib.sha256(local.read_bytes()).hexdigest(),
+            result.version.sha256,
+        )
 
     def test_save_fails_without_files(self) -> None:
         self.slot1.unlink()
@@ -129,6 +141,33 @@ class SaveTests(_Base):
         self.assertEqual(self.drive.by_name("index.json").data, before)
         operations = self.gm.list_operations(self.game.id)
         self.assertEqual(operations[-1]["status"], "failed")
+        local_names = sorted(
+            path.name
+            for path in self.gm.local_saves_dir(self.game).glob(
+                "backup_*.zip"
+            )
+        )
+        self.assertEqual(local_names, ["backup_0001.zip"])
+
+    def test_save_succeeds_with_warning_if_local_copy_fails(self) -> None:
+        with patch(
+            "core.backup_manager.store_local_backup",
+            side_effect=OSError("disco local cheio"),
+        ):
+            result = self.backup.save(self.game)
+
+        self.assertEqual(len(self.drive.backup_items()), 1)
+        self.assertTrue(result.warnings)
+        self.assertIn("pasta local", result.warnings[0])
+
+    def test_save_refuses_local_folder_inside_save_root(self) -> None:
+        self.gm.backups_dir = self.root / "backups"
+
+        with self.assertRaises(OperationError) as context:
+            self.backup.save(self.game)
+
+        self.assertIn("dentro de um save_root", str(context.exception))
+        self.assertEqual(self.drive.backup_items(), [])
 
     def test_orphan_backup_is_reconstructed_from_recovery(self) -> None:
         self.backup.save(self.game)
@@ -155,6 +194,13 @@ class SaveTests(_Base):
         self.assertEqual(names[-1], backup_name(12))
         versions = self.versions()
         self.assertEqual([v.version for v in versions], list(range(3, 13)))
+        local_names = sorted(
+            path.name
+            for path in self.gm.local_saves_dir(self.game).glob(
+                "backup_*.zip"
+            )
+        )
+        self.assertEqual(local_names, names)
 
 
 class LoadTests(_Base):
@@ -173,8 +219,36 @@ class LoadTests(_Base):
         self.assertEqual(self.slot2.read_text(encoding="utf-8"), "dois")
         self.assertFalse(self.cache.exists())
         self.assertTrue(result.snapshot_path.is_dir())
+        self.assertEqual(
+            result.snapshot_path.parent,
+            self.gm.local_safety_dir(self.game),
+        )
         self.assertEqual(result.files_restored, 2)
         self.assertIsNotNone(self.gm.last_local_record(self.game.id))
+
+    def test_purge_accepts_include_patterns(self) -> None:
+        rules = OSRules(
+            save_roots=(str(self.root),),
+            purge=("Saves/*.sav",),
+        )
+
+        _roots, files, directories = resolve_purge_paths(rules)
+
+        self.assertEqual(
+            {path.name for path in files}, {"slot1.sav", "slot2.sav"}
+        )
+        self.assertEqual(directories, [])
+
+    def test_purge_never_adds_save_root_itself(self) -> None:
+        rules = OSRules(
+            save_roots=(str(self.root),),
+            purge=("**",),
+        )
+
+        _roots, _files, directories = resolve_purge_paths(rules)
+
+        self.assertNotIn(self.root, directories)
+        self.assertIn(self.saves, directories)
 
     def test_corrupted_download_does_not_touch_local_files(self) -> None:
         version = self._obtain_version()
@@ -185,6 +259,18 @@ class LoadTests(_Base):
         with self.assertRaises(OperationError):
             self.restore.load(self.game, version)
 
+        self.assertEqual(self.slot1.read_text(encoding="utf-8"), "alterado")
+        self.assertTrue(self.cache.exists())
+
+    def test_load_refuses_safety_folder_inside_save_root(self) -> None:
+        version = self._obtain_version()
+        self.slot1.write_text("alterado", encoding="utf-8")
+        self.gm.backups_dir = self.root / "backups"
+
+        with self.assertRaises(OperationError) as context:
+            self.restore.load(self.game, version)
+
+        self.assertIn("dentro de um save_root", str(context.exception))
         self.assertEqual(self.slot1.read_text(encoding="utf-8"), "alterado")
         self.assertTrue(self.cache.exists())
 
@@ -219,6 +305,52 @@ class LoadTests(_Base):
             self.cache.read_text(encoding="utf-8"), "antes-cache"
         )
 
+    def test_load_restores_automatically_without_restore_map(self) -> None:
+        rules = OSRules(
+            save_roots=(str(self.root),),
+            include=("Saves/slot1.sav", "Saves/slot2.sav"),
+            purge=("Saves/cache.log",),
+        )
+        game = self.gm.create_game(
+            "Automático", rules={current_os_name(): rules}
+        )
+        self.backup.save(game)
+        version = self.cloud.list_versions(game)[-1]
+        self.assertEqual(
+            set(version.members),
+            {"Saves/slot1.sav", "Saves/slot2.sav"},
+        )
+
+        self.slot1.write_text("alterado", encoding="utf-8")
+        self.slot2.unlink()
+        self.cache.write_text("cache-novo", encoding="utf-8")
+
+        result = self.restore.load(game, version)
+        self.assertEqual(result.files_restored, 2)
+        self.assertEqual(result.files_deleted, 1)
+        self.assertEqual(self.slot1.read_text(encoding="utf-8"), "um")
+        self.assertEqual(self.slot2.read_text(encoding="utf-8"), "dois")
+        self.assertFalse(self.cache.exists())
+
+    def test_retention_keeps_only_game_limit(self) -> None:
+        game = self.gm.create_game(
+            "Retenção",
+            rules={current_os_name(): self.rules},
+            retention_limit=5,
+        )
+        for _ in range(6):
+            self.backup.save(game)
+        versions = self.cloud.list_versions(game)
+        self.assertEqual([v.version for v in versions], [2, 3, 4, 5, 6])
+        local = sorted(
+            path.name
+            for path in self.gm.local_saves_dir(game).glob("backup_*.zip")
+        )
+        self.assertEqual(
+            local,
+            [f"backup_{i:04d}.zip" for i in range(2, 7)],
+        )
+
     def test_plan_rejects_target_outside_save_root(self) -> None:
         outside = self.base / "fora.sav"
         rules = OSRules(
@@ -229,7 +361,8 @@ class LoadTests(_Base):
             "Fora", rules={current_os_name(): rules}
         )
         self.backup.save(self.game)
-        version = self.latest()
+        # Versão antiga, sem a lista de membros: vale o destino explícito.
+        version = dataclasses.replace(self.latest(), members=())
 
         with self.assertRaises(PathSecurityError):
             build_load_plan(game, version)
@@ -265,7 +398,11 @@ class ManifestTests(unittest.TestCase):
         base = self.base
         db = Database(base / "db.sqlite")
         self.addCleanup(db.close)
-        manager = GameManager(db, icons_dir=base / "icons")
+        manager = GameManager(
+            db,
+            icons_dir=base / "icons",
+            backups_dir=base / "backups",
+        )
         icon = base / "icon.png"
         icon.write_bytes(b"png-data")
         game = manager.create_game(
@@ -293,7 +430,11 @@ class ManifestTests(unittest.TestCase):
 
         other_db = Database(base / "other.sqlite")
         self.addCleanup(other_db.close)
-        other = GameManager(other_db, icons_dir=base / "other-icons")
+        other = GameManager(
+            other_db,
+            icons_dir=base / "other-icons",
+            backups_dir=base / "other-backups",
+        )
         imported, created = other.import_manifest(parsed)
         self.assertTrue(created)
         self.assertEqual(imported.id, game.id)
@@ -305,6 +446,11 @@ class ManifestTests(unittest.TestCase):
         imported_icon = other.icon_file(imported)
         assert imported_icon is not None
         self.assertEqual(imported_icon.read_bytes(), b"png-data")
+        self.assertIsNotNone(imported.local_backup_dir)
+        assert imported.local_backup_dir is not None
+        imported_folder = other.backups_dir / imported.local_backup_dir
+        self.assertTrue((imported_folder / "saves").is_dir())
+        self.assertTrue((imported_folder / "safety").is_dir())
 
     def test_index_roundtrip_and_validation(self) -> None:
         version = VersionInfo(
@@ -314,6 +460,7 @@ class ManifestTests(unittest.TestCase):
             sha256="a" * 64,
             created_at="2026-01-01T00:00:00+00:00",
             app_version="0.1.0",
+            members=("Saves/slot1.sav", "Saves/slot2.sav"),
         )
         document = IndexDocument(
             game_id="jogo",

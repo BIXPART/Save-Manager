@@ -15,6 +15,23 @@ WINDOWS = "windows"
 LINUX = "linux"
 SUPPORTED_OS: tuple[str, ...] = (WINDOWS, LINUX)
 
+# Quantidade de backups mantidos por jogo (Drive e cópia local).
+RETENTION_MIN = 5
+RETENTION_MAX = 20
+RETENTION_DEFAULT = 10
+
+
+def validate_retention_limit(value: int) -> int:
+    """Valida o limite de versões mantidas de um jogo (5 a 20)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("O número de backups mantidos deve ser um inteiro.")
+    if not RETENTION_MIN <= value <= RETENTION_MAX:
+        raise ValueError(
+            f"O número de backups mantidos deve ficar entre "
+            f"{RETENTION_MIN} e {RETENTION_MAX}."
+        )
+    return value
+
 # Tipos de operação registrados no histórico.
 OPERATION_SAVE = "save"
 OPERATION_LOAD = "load"
@@ -93,6 +110,8 @@ class Game:
     updated_at: str
     drive_folder_id: str | None = None
     drive_recovery_folder_id: str | None = None
+    local_backup_dir: str | None = None
+    retention_limit: int = RETENTION_DEFAULT
     rules: Mapping[str, OSRules] = field(default_factory=dict)
 
     def rules_for(self, os_name: str) -> OSRules:

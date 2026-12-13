@@ -240,7 +240,9 @@ class MainWindow(QMainWindow):
             f"Backup {result.version.filename} enviado e validado no "
             "Google Drive."
         ]
-        warnings = self.services.take_warnings()
+        warnings = list(result.warnings)
+        warnings.extend(self.services.take_warnings())
+        warnings = list(dict.fromkeys(warnings))
         if warnings:
             lines.append("")
             lines.extend(warnings)
@@ -292,8 +294,7 @@ class MainWindow(QMainWindow):
         lines = [
             f"Versão {result.version.version} restaurada: "
             f"{result.files_restored} arquivo(s) restaurado(s) e "
-            f"{result.files_deleted} apagado(s).",
-            f"Snapshot de segurança: {result.snapshot_path}",
+            f"{result.files_deleted} apagado(s)."
         ]
         warnings = self.services.take_warnings()
         if warnings:

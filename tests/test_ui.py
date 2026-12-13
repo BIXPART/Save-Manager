@@ -15,6 +15,7 @@ from core.game_manager import GameManager
 from database.database import Database
 from database.models import WINDOWS, OSRules, RestoreEntry
 from core.platform_utils import current_os_name
+from ui.game_editor import _relative_to_roots
 from ui.game_settings import GameDialog
 from ui.icons import load_game_icon
 from ui.main_window import MainWindow
@@ -36,7 +37,11 @@ class UITests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.db = Database(self.base / "ui.db")
         self.addCleanup(self.db.close)
-        self.manager = GameManager(self.db, icons_dir=self.base / "icons")
+        self.manager = GameManager(
+            self.db,
+            icons_dir=self.base / "icons",
+            backups_dir=self.base / "backups",
+        )
 
     def window(self) -> MainWindow:
         window = MainWindow(self.manager)
@@ -52,7 +57,6 @@ class UITests(unittest.TestCase):
             self.manager,
             cloud_factory=lambda: cloud,
             temp_root=self.base / "temp",
-            snapshots_root=self.base / "snapshots",
             locks_dir=self.base / "locks",
         )
         window = MainWindow(self.manager, services=services)
@@ -150,8 +154,203 @@ class UITests(unittest.TestCase):
         self.assertEqual(updated.name, "Novo")
         self.assertEqual(updated.id, game.id)
 
+    def test_new_rules_share_purge_with_include(self) -> None:
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+
+        self.assertFalse(editor.purge_toggle.isChecked())
+        self.assertTrue(editor.purge.isHidden())
+
+        editor.include.set_values(("Saves",))
+
+        self.assertEqual(
+            dialog.form.rules()[WINDOWS].purge,
+            ("Saves",),
+        )
+
+    def test_settings_keep_separate_purge(self) -> None:
+        rules = {
+            WINDOWS: OSRules(
+                save_roots=(r"%APPDATA%\Jogo",),
+                include=("Saves",),
+                purge=("Saves/cache.log",),
+            )
+        }
+        game = self.manager.create_game("Jogo", rules=rules)
+        dialog = GameDialog(self.manager, game)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+
+        self.assertTrue(editor.purge_toggle.isChecked())
+        self.assertFalse(editor.purge.isHidden())
+        self.assertEqual(
+            dialog.form.rules()[WINDOWS].purge,
+            ("Saves/cache.log",),
+        )
+
+    def test_settings_keep_empty_purge_from_legacy_game(self) -> None:
+        rules = {
+            WINDOWS: OSRules(
+                save_roots=(r"%APPDATA%\Jogo",),
+                include=("Saves",),
+                purge=(),
+            )
+        }
+        game = self.manager.create_game("Jogo", rules=rules)
+        dialog = GameDialog(self.manager, game)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+
+        self.assertTrue(editor.purge_toggle.isChecked())
+        self.assertEqual(dialog.form.rules()[WINDOWS].purge, ())
+
+    def test_purge_toggle_copies_include_and_allows_separate(self) -> None:
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+
+        editor.include.set_values(("Saves",))
+        editor.purge_toggle.setChecked(True)
+        self.assertEqual(editor.purge.values(), ("Saves",))
+
+        editor.purge.set_values(("Saves/cache.log",))
+        self.assertEqual(
+            dialog.form.rules()[WINDOWS].purge,
+            ("Saves/cache.log",),
+        )
+
+        editor.purge_toggle.setChecked(False)
+        self.assertEqual(
+            dialog.form.rules()[WINDOWS].purge,
+            ("Saves",),
+        )
+
+    def test_all_path_fields_have_picker_buttons(self) -> None:
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+
+        for button in (
+            editor.roots.picker_button,
+            editor.include.picker_button,
+            editor.purge.picker_button,
+        ):
+            self.assertIsNotNone(button)
+
+    def test_save_root_picker_adds_directory(self) -> None:
+        root = self.base / "root"
+        root.mkdir()
+
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+
+        with patch(
+            "ui.game_editor.QFileDialog.getExistingDirectory",
+            return_value=str(root),
+        ):
+            editor.roots._choose_folder()
+
+        self.assertEqual(editor.roots.values(), (str(root),))
+
+    def test_include_picker_adds_path_relative_to_root(self) -> None:
+        root = self.base / "root"
+        source = root / "Saves" / "slot1.sav"
+        source.parent.mkdir(parents=True)
+        source.write_text("dados", encoding="utf-8")
+
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+        editor.roots.set_values((str(root),))
+
+        with patch(
+            "ui.game_editor.QFileDialog.getOpenFileName",
+            return_value=(str(source), ""),
+        ):
+            editor.include._choose_file()
+
+        self.assertEqual(editor.include.values(), ("Saves/slot1.sav",))
+
+    def test_no_restore_map_section_and_legacy_map_preserved(self) -> None:
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        editor = dialog.form._editors[WINDOWS]
+        self.assertFalse(hasattr(editor, "restore_map"))
+
+        legacy = (
+            RestoreEntry("Saves/a.sav", str(self.base / "Saves" / "a.sav")),
+        )
+        game = self.manager.create_game(
+            "Legado",
+            rules={
+                WINDOWS: OSRules(
+                    save_roots=(str(self.base),),
+                    include=("Saves",),
+                    restore_map=legacy,
+                )
+            },
+        )
+        legacy_dialog = GameDialog(self.manager, game)
+        self.addCleanup(legacy_dialog.deleteLater)
+        self.assertEqual(
+            legacy_dialog.form.rules()[WINDOWS].restore_map, legacy
+        )
+
+    def test_retention_slider_range_and_value(self) -> None:
+        dialog = GameDialog(self.manager)
+        self.addCleanup(dialog.deleteLater)
+        form = dialog.form
+        self.assertEqual(form.retention_slider.minimum(), 5)
+        self.assertEqual(form.retention_slider.maximum(), 20)
+        self.assertEqual(form.retention_limit(), 10)
+        form.retention_spin.setValue(7)
+        self.assertEqual(form.retention_slider.value(), 7)
+        self.assertEqual(form.retention_limit(), 7)
+
+    def test_relative_to_roots_uses_deepest_root(self) -> None:
+        root = self.base / "root"
+        nested = root / "Saves"
+        file = nested / "slot1.sav"
+        file.parent.mkdir(parents=True)
+        file.write_text("dados", encoding="utf-8")
+
+        self.assertEqual(
+            _relative_to_roots(file, (str(root),)),
+            "Saves/slot1.sav",
+        )
+        self.assertEqual(
+            _relative_to_roots(file, (str(root), str(nested))),
+            "slot1.sav",
+        )
+        with self.assertRaises(ValueError):
+            _relative_to_roots(file, ())
+        with self.assertRaises(ValueError):
+            _relative_to_roots(root, (str(root),))
+
     def test_saving_unchanged_settings_is_noop(self) -> None:
         game = self.manager.create_game("Jogo")
+        before = len(self.manager.list_operations(game.id))
+
+        dialog = GameDialog(self.manager, game)
+        self.addCleanup(dialog.deleteLater)
+        dialog._save()
+
+        self.assertEqual(dialog.result(), 1)
+        self.assertEqual(
+            len(self.manager.list_operations(game.id)), before
+        )
+
+    def test_saving_unchanged_legacy_purge_is_noop(self) -> None:
+        rules = {
+            WINDOWS: OSRules(
+                save_roots=(r"%APPDATA%\Jogo",),
+                include=("Saves",),
+                purge=(),
+            )
+        }
+        game = self.manager.create_game("Jogo", rules=rules)
         before = len(self.manager.list_operations(game.id))
 
         dialog = GameDialog(self.manager, game)
